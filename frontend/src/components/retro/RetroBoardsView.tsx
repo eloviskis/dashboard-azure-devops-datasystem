@@ -5,7 +5,8 @@ import { retroApi } from './retroApi.ts';
 import type { BoardColumn, BoardState, BoardSummary, BoardTemplate } from './retroApi.ts';
 import type { RetroCtx } from './RetroDashboard.tsx';
 import { RetroBoard } from './RetroBoard.tsx';
-import { Btn, Field, Input, Modal, NOTE_COLORS, Select, TeamTag, fmtDate, todayStr } from './retroUi.tsx';
+import { Btn, Field, Input, Modal, NOTE_COLORS, Select, TeamTag, fmtDate, opcoesExport, todayStr } from './retroUi.tsx';
+import { baixarRetroXlsx, imprimirRetroPdf } from './retroExport.ts';
 
 const linkOf = (token: string) => `${window.location.origin}/retro/${token}`;
 async function copyLink(token: string, toast: RetroCtx['toast']) {
@@ -150,7 +151,7 @@ const FacilitatorBar: React.FC<{ ctx: RetroCtx; board: BoardSummary; state: Boar
     setBusy(true);
     try {
       const { retroId } = await retroApi.finishBoard(board.id);
-      let msg = 'Retro encerrada e salva em Retros.';
+      let msg = 'Retro encerrada e salva em Retros. Para baixar o board, use Exportar PDF ou Exportar Excel no topo.';
       if (analyze) {
         try { const r = await retroApi.analyze(retroId); msg += ` ${r.created} sugest${r.created === 1 ? 'ão' : 'ões'} de ação na aba Ações.`; }
         catch (e) { ctx.toast(`Retro salva, mas a leitura da IA falhou: ${(e as Error).message}`, true); }
@@ -219,6 +220,14 @@ const RetroBoardsView: React.FC<{ ctx: RetroCtx }> = ({ ctx }) => {
     try { await retroApi.deleteBoard(b.id); ctx.toast('Retro excluída'); load(); } catch (e) { ctx.toast((e as Error).message, true); }
   };
 
+  // Board encerrado: exporta a retro que ele gerou (o que foi salvo em Retros)
+  const exportar = async (retroId: string, tipo: 'pdf' | 'xlsx') => {
+    try {
+      const r = await retroApi.retro(retroId);
+      await (tipo === 'pdf' ? imprimirRetroPdf : baixarRetroXlsx)(r, opcoesExport(r, ctx.teamLabel));
+    } catch (e) { ctx.toast((e as Error).message, true); }
+  };
+
   const open = boards?.find(b => b.id === openId);
   if (openId && boards && !open) {
     return <p className="text-sm text-ds-text">Retro não encontrada. <button type="button" className="underline" onClick={() => setBoard(null)}>Voltar</button></p>;
@@ -274,7 +283,13 @@ const RetroBoardsView: React.FC<{ ctx: RetroCtx }> = ({ ctx }) => {
                   </>
                 ) : (
                   <>
-                    {b.retroId ? <Btn onClick={() => ctx.openRetro(b.retroId!)}>Ver retro</Btn> : <span className="text-xs text-ds-text self-center">A retro gerada foi excluída.</span>}
+                    {b.retroId ? (
+                      <>
+                        <Btn onClick={() => ctx.openRetro(b.retroId!)}>Ver retro</Btn>
+                        <Btn onClick={() => exportar(b.retroId!, 'pdf')} title="Abre a impressão do navegador: escolha Salvar como PDF">PDF</Btn>
+                        <Btn onClick={() => exportar(b.retroId!, 'xlsx')}>Excel</Btn>
+                      </>
+                    ) : <span className="text-xs text-ds-text self-center">A retro gerada foi excluída.</span>}
                     {b.canManage && <Btn variant="danger" onClick={() => remove(b)}>Excluir</Btn>}
                   </>
                 )}

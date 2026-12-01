@@ -1,6 +1,8 @@
 // Peças visuais da aba Retrô (padrão local dos dashboards: Modal/Input/Select com tokens ds-*).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ActionState, ActionType, Person, Priority, RetroAction, RetroTeam, Tone } from './retroApi.ts';
+import { boardImg } from './retroApi.ts';
+import type { OpcoesExport } from './retroExport.ts';
 import { norm, splitMerged, todayStr } from '../../utils/retroParser.ts';
 
 export { norm, todayStr };
@@ -28,6 +30,11 @@ export function fmtDate(iso: string | null | undefined, long = false) {
   const [y, m, d] = String(iso).slice(0, 10).split('-');
   return long || y !== String(new Date().getFullYear()) ? `${d}/${m}/${y}` : `${d}/${m}`;
 }
+// Opções da exportação do board (retroExport.ts): nome do time, data, cores das colunas e URL absoluta das imagens.
+export const opcoesExport = (r: { teamKey: string; date: string | null }, teamLabel: (key: string) => string): OpcoesExport => ({
+  time: teamLabel(r.teamKey), data: r.date ? fmtDate(r.date, true) : 'sem data', cores: NOTE_COLORS,
+  imgUrl: src => new URL(boardImg(src), window.location.href).href,
+});
 export const fmtDateTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
 export const initials = (name: string | null | undefined) =>
   String(name || '?').split(/\s+|,|\s+e\s+/).filter(w => w && w.toLowerCase() !== 'e').slice(0, 2).map(w => w[0]?.toUpperCase()).join('') || '?';

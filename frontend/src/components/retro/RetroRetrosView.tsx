@@ -9,7 +9,9 @@ import {
 import type { ParsedRetro, PdfLine } from '../../utils/retroParser.ts';
 import {
   ActionCard, Btn, Field, Input, Modal, NOTE_COLORS, PostIt, STATE_LABEL, Select, TONE_CLASS, TONE_LABEL, TeamTag, fmtDate, fmtDateTime, norm,
+  opcoesExport,
 } from './retroUi.tsx';
+import { baixarRetroXlsx, imprimirRetroPdf } from './retroExport.ts';
 
 // ---------------------------------------------------------------- leitura de arquivos no navegador
 async function ensureBuffer() {
@@ -208,6 +210,9 @@ const RetroDetailView: React.FC<{ ctx: RetroCtx; id: string; onBack: () => void 
         </p>
         <div className="flex flex-wrap gap-2">
           <Btn onClick={() => setEdit(true)}>Editar dados</Btn>
+          <Btn onClick={() => imprimirRetroPdf(r, opcoesExport(r, ctx.teamLabel)).catch(e => ctx.toast((e as Error).message, true))}
+            title="Abre a impressão do navegador: escolha Salvar como PDF">Exportar PDF</Btn>
+          <Btn onClick={() => baixarRetroXlsx(r, opcoesExport(r, ctx.teamLabel)).catch(e => ctx.toast((e as Error).message, true))}>Exportar Excel</Btn>
           {config.isLeader && <Btn variant="danger" onClick={remove}>Excluir retro</Btn>}
         </div>
       </header>
