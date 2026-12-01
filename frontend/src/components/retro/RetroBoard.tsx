@@ -247,7 +247,8 @@ const CardView: React.FC<{
           ) : (
             <>
               {it.text && <p className="whitespace-pre-wrap break-words">{it.text}</p>}
-              {it.images.map(src => <img key={src} src={boardImg(src)} alt="Imagem do card" loading="lazy" className="mt-1 max-h-48 max-w-full object-contain rounded" />)}
+              {/* Largura toda do card, na proporção da imagem; uma muito alta é cortada em 24rem (não toma a coluna) */}
+              {it.images.map(src => <img key={src} src={boardImg(src)} alt="Imagem do card" loading="lazy" className="mt-1 block w-full h-auto max-h-96 object-cover rounded" />)}
               <div className="flex flex-wrap items-center gap-2 text-[11px] opacity-80 mt-1">
                 {it.author && <span>— {it.author}</span>}
                 {it.mine && <>
