@@ -184,6 +184,28 @@ async function loadTeams(sql) {
   return Array.isArray(teams) && teams.length ? teams : DEFAULT_TEAMS;
 }
 
+// Grava a lista de times da Retrô em app_settings.retro_config, mantendo o resto da config.
+async function gravarTimes(sql, teams, username) {
+  const rows = await sql`SELECT value FROM app_settings WHERE key = 'retro_config'`;
+  let cfg = {};
+  try { cfg = JSON.parse(rows[0]?.value || '{}') || {}; } catch { /* config inválida: regrava */ }
+  await sql`
+    INSERT INTO app_settings (key, value, updated_by, updated_at)
+    VALUES ('retro_config', ${JSON.stringify({ ...cfg, teams })}, ${username}, CURRENT_TIMESTAMP)
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP`;
+}
+
+// Time do Azure DevOps que ainda não está na Retrô entra nela na primeira retro ao vivo, com o nome igual à chave
+// (a liderança renomeia em Times). Devolve a lista de times, ou null se o time não existe no Azure DevOps.
+async function garantirTime(sql, key, username) {
+  const current = await loadTeams(sql);
+  if (current.some(t => t.key === key)) return current;
+  if (!key || !(await sql`SELECT 1 FROM work_items WHERE team = ${key} LIMIT 1`).length) return null;
+  const teams = [...current, { key, label: key, aliases: [] }];
+  await gravarTimes(sql, teams, username);
+  return teams;
+}
+
 // ---------------------------------------------------------------- módulo
 function registerRetro(app, { getSql, authenticateToken }) {
   const router = express.Router();
@@ -761,13 +783,7 @@ function registerRetro(app, { getSql, authenticateToken }) {
       SELECT team_key FROM retro WHERE team_key = ANY(${removed})
       UNION SELECT team_key FROM retro_action WHERE team_key = ANY(${removed})` : [];
     if (used.length) throw fail(400, `Não dá para tirar ${used.map(u => teamLabel(current, u.team_key)).join(', ')}: já tem retros ou ações.`);
-    const rows = await sql`SELECT value FROM app_settings WHERE key = 'retro_config'`;
-    let cfg = {};
-    try { cfg = JSON.parse(rows[0]?.value || '{}') || {}; } catch { /* config inválida: regrava */ }
-    await sql`
-      INSERT INTO app_settings (key, value, updated_by, updated_at)
-      VALUES ('retro_config', ${JSON.stringify({ ...cfg, teams })}, ${req.user.username}, CURRENT_TIMESTAMP)
-      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP`;
+    await gravarTimes(sql, teams, req.user.username);
     res.json(teams);
   }));
 
@@ -884,4 +900,4 @@ async function seedRetro(sql, data, { teams = DEFAULT_TEAMS, log = console.log }
   return { types: (data.tags || []).length, retros, actions, missingTeams: [...missingTeams], unmatchedOwners: [...unmatchedOwners] };
 }
 
-module.exports = { initRetroSchema, registerRetro, seedRetro, DEFAULT_TEAMS, loadTeams, cleanColumns, statsOf, str, isoDate };
+module.exports = { initRetroSchema, registerRetro, seedRetro, DEFAULT_TEAMS, loadTeams, garantirTime, cleanColumns, statsOf, str, isoDate };

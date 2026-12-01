@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const express = require('express');
 const B = require('./services/retroBoardRules');
 const R = require('./services/retroRules');
-const { loadTeams, cleanColumns, statsOf, str, isoDate } = require('./retro');
+const { loadTeams, garantirTime, cleanColumns, statsOf, str, isoDate } = require('./retro');
 
 const MAX_IMAGE = 5 * 1024 * 1024;
 const LIMITS = { participants: 100, cardsPerPerson: 150, commentsPerPerson: 300, imagesPerBoard: 100 };
@@ -403,19 +403,25 @@ function registerRetroBoard(app, { getSql, authenticateToken }) {
     res.json([...B.TEMPLATES, ...fromRetros]);
   }));
 
+  // Times do Azure DevOps para o "Nova retro ao vivo" (os que ainda não estão na Retrô entram nela ao criar o quadro)
+  adm.get('/azdo-teams', wrap(async (req, res) => {
+    const rows = await db()`SELECT DISTINCT team FROM work_items WHERE team IS NOT NULL AND team <> '' ORDER BY team`;
+    res.json(rows.map(r => r.team));
+  }));
+
   adm.post('/', wrap(async (req, res) => {
     const b = req.body || {};
-    const teams = await loadTeams(db());
-    if (!teams.some(t => t.key === b.teamKey)) throw fail(400, 'Escolha o time');
+    const teamKey = String(b.teamKey ?? '').trim();
     const title = str(b.title, 200);
     if (!title) throw fail(400, 'Informe o título');
     const { columns, error } = B.cleanBoardColumns(b.columns);
     if (error) throw fail(400, error);
+    if (!(await garantirTime(db(), teamKey, req.user.username))) throw fail(400, 'Escolha o time');
     const date = isoDate(b.date);
-    const id = R.newId(`${b.teamKey}-${date || 'retro'}`);
+    const id = R.newId(`${teamKey}-${date || 'retro'}`);
     const [row] = await db()`
       INSERT INTO retro_board (id, team_key, title, date, token, columns, settings, created_by)
-      VALUES (${id}, ${b.teamKey}, ${title}, ${date}, ${newSecret()}, ${JSON.stringify(columns)}::jsonb,
+      VALUES (${id}, ${teamKey}, ${title}, ${date}, ${newSecret()}, ${JSON.stringify(columns)}::jsonb,
         ${JSON.stringify(B.cleanSettings(b.settings || {}))}::jsonb, ${req.user.id})
       RETURNING *, to_char(date, 'YYYY-MM-DD') AS date`;
     res.status(201).json(toDto({ ...row, created_by_name: req.user.username }, req.user));
@@ -453,9 +459,10 @@ function registerRetroBoard(app, { getSql, authenticateToken }) {
     res.json({ retroId });
   }));
 
+  // Aberta ou encerrada: apaga o quadro (cards, votos, imagens em cascata). A retro que ele gerou em Retros, se
+  // ainda existir, fica — ela tem as ações e a leitura da IA e é excluída por lá.
   adm.delete('/:id', wrap(async (req, res) => {
     const b = await managed(req);
-    if (b.status !== 'aberta') throw fail(400, 'Retro encerrada já está em Retros: exclua por lá');
     await db()`DELETE FROM retro_board WHERE id = ${b.id}`;
     res.json({ deleted: true });
   }));

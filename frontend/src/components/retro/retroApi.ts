@@ -92,6 +92,7 @@ export const retroApi = {
   // Retrô ao vivo (facilitador, logado)
   boards: () => req<BoardSummary[]>('GET', '/api/retro-boards'),
   boardTemplates: () => req<BoardTemplate[]>('GET', '/api/retro-boards/templates'),
+  boardAzdoTeams: () => req<string[]>('GET', '/api/retro-boards/azdo-teams'),
   createBoard: (data: { teamKey: string; title: string; date: string | null; columns: BoardColumn[]; settings: Partial<BoardSettings> }) =>
     req<BoardSummary>('POST', '/api/retro-boards', data),
   updateBoard: (id: string, data: { revealed?: true; settings?: Partial<BoardSettings>; timer?: { minutes: number } | null }) =>

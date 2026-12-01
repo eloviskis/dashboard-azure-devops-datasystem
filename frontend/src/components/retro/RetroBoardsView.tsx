@@ -26,12 +26,16 @@ const NewBoardModal: React.FC<{ ctx: RetroCtx; onClose: () => void; onCreated: (
   const [votes, setVotes] = useState(3);
   const [busy, setBusy] = useState(false);
 
+  // Todos os times do Azure DevOps: os que não estão na Retrô entram nela ao criar o quadro (nome = chave)
+  const [azdoTeams, setAzdoTeams] = useState<string[]>([]);
   useEffect(() => {
     retroApi.boardTemplates().then(t => {
       setTemplates(t);
       if (t[0]) { setTpl(t[0].id); setColumns(t[0].columns.map(c => ({ ...c }))); }
     }).catch(e => ctx.toast((e as Error).message, true));
+    retroApi.boardAzdoTeams().then(setAzdoTeams).catch(() => { /* sem a lista: ficam só os times da Retrô */ });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const outrosTimes = azdoTeams.filter(k => !ctx.config.teams.some(t => t.key === k));
 
   const defaultTitle = `${ctx.teamLabel(teamKey)} ${fmtDate(date)}`.trim();
   const pick = (id: string) => { setTpl(id); const t = templates?.find(x => x.id === id); if (t) setColumns(t.columns.map(c => ({ ...c }))); };
@@ -42,11 +46,14 @@ const NewBoardModal: React.FC<{ ctx: RetroCtx; onClose: () => void; onCreated: (
   const create = async () => {
     setBusy(true);
     try {
-      onCreated(await retroApi.createBoard({
+      const b = await retroApi.createBoard({
         teamKey, title: title.trim() || defaultTitle, date: date || null,
         columns: columns.map(c => ({ name: c.name.trim(), description: c.description.trim() })),
         settings: { anonymous, hideUntilReveal: hide, votesPerPerson: votes },
-      }));
+      });
+      // Time novo na Retrô (o servidor já cadastrou): aparece nos filtros sem recarregar a página
+      if (!ctx.config.teams.some(t => t.key === teamKey)) ctx.setTeams([...ctx.config.teams, { key: teamKey, label: teamKey, aliases: [] }]);
+      onCreated(b);
     } catch (e) { ctx.toast((e as Error).message, true); } finally { setBusy(false); }
   };
 
@@ -56,7 +63,14 @@ const NewBoardModal: React.FC<{ ctx: RetroCtx; onClose: () => void; onCreated: (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <Field label="Time">
             <Select value={teamKey} onChange={e => setTeamKey(e.target.value)}>
-              {ctx.config.teams.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+              <optgroup label="Times da Retrô">
+                {ctx.config.teams.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+              </optgroup>
+              {outrosTimes.length > 0 && (
+                <optgroup label="Outros times do Azure DevOps">
+                  {outrosTimes.map(k => <option key={k} value={k}>{k}</option>)}
+                </optgroup>
+              )}
             </Select>
           </Field>
           <Field label="Título"><Input value={title} onChange={e => setTitle(e.target.value)} placeholder={defaultTitle} maxLength={200} /></Field>
@@ -198,7 +212,10 @@ const RetroBoardsView: React.FC<{ ctx: RetroCtx }> = ({ ctx }) => {
     if (!id) load();
   };
   const remove = async (b: BoardSummary) => {
-    if (!window.confirm(`Excluir a retro ao vivo "${b.title}"? Os cards dela serão apagados e o link deixa de funcionar.`)) return;
+    const msg = b.status === 'aberta'
+      ? `Excluir a retro ao vivo "${b.title}"? Os cards dela serão apagados e o link deixa de funcionar.`
+      : `Excluir a retro ao vivo encerrada "${b.title}" desta lista? O quadro e os cards são apagados.${b.retroId ? ' A retro que ela gerou em Retros (com as ações) continua lá.' : ''}`;
+    if (!window.confirm(msg)) return;
     try { await retroApi.deleteBoard(b.id); ctx.toast('Retro excluída'); load(); } catch (e) { ctx.toast((e as Error).message, true); }
   };
 
@@ -255,7 +272,12 @@ const RetroBoardsView: React.FC<{ ctx: RetroCtx }> = ({ ctx }) => {
                     <Btn onClick={() => copyLink(b.token, ctx.toast)}>Copiar link</Btn>
                     {b.canManage && <Btn variant="danger" onClick={() => remove(b)}>Excluir</Btn>}
                   </>
-                ) : b.retroId ? <Btn onClick={() => ctx.openRetro(b.retroId!)}>Ver retro</Btn> : <span className="text-xs text-ds-text">A retro gerada foi excluída.</span>}
+                ) : (
+                  <>
+                    {b.retroId ? <Btn onClick={() => ctx.openRetro(b.retroId!)}>Ver retro</Btn> : <span className="text-xs text-ds-text self-center">A retro gerada foi excluída.</span>}
+                    {b.canManage && <Btn variant="danger" onClick={() => remove(b)}>Excluir</Btn>}
+                  </>
+                )}
               </div>
             </li>
           ))}
