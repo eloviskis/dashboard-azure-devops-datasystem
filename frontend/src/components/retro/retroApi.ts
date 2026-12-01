@@ -95,7 +95,7 @@ export const retroApi = {
   boardAzdoTeams: () => req<string[]>('GET', '/api/retro-boards/azdo-teams'),
   createBoard: (data: { teamKey: string; title: string; date: string | null; columns: BoardColumn[]; settings: Partial<BoardSettings> }) =>
     req<BoardSummary>('POST', '/api/retro-boards', data),
-  updateBoard: (id: string, data: { revealed?: true; settings?: Partial<BoardSettings>; timer?: { minutes: number } | null }) =>
+  updateBoard: (id: string, data: { revealed?: boolean; settings?: Partial<BoardSettings>; timer?: { minutes: number } | null }) =>
     req('PATCH', `/api/retro-boards/${encodeURIComponent(id)}`, data),
   finishBoard: (id: string) => req<{ retroId: string }>('POST', `/api/retro-boards/${encodeURIComponent(id)}/finish`),
   deleteBoard: (id: string) => req('DELETE', `/api/retro-boards/${encodeURIComponent(id)}`),

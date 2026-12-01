@@ -153,6 +153,7 @@ function cleanBoardColumns(cols) {
 }
 
 // anonymous e hideUntilReveal só valem na criação: ligar o nome depois exporia quem escreveu achando que era anônimo.
+// (O ocultar ainda pode ser ligado depois pelo "Esconder cards" do facilitador — ver PATCH em retroBoard.js.)
 function cleanSettings(input = {}, prev = null) {
   const n = parseInt(input.votesPerPerson, 10);
   const votesPerPerson = Number.isInteger(n) && n >= 0 && n <= 20 ? n : (prev ? prev.votesPerPerson : 3);

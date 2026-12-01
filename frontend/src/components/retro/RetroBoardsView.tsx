@@ -166,7 +166,9 @@ const FacilitatorBar: React.FC<{ ctx: RetroCtx; board: BoardSummary; state: Boar
   return (
     <div className="bg-ds-navy border border-ds-border rounded-lg p-3 flex flex-wrap items-center gap-2" role="toolbar" aria-label="Controles do facilitador">
       <span className="text-xs font-semibold text-ds-green mr-1">Facilitador</span>
-      {hiddenMode && <Btn variant="primary" disabled={busy} onClick={() => act({ revealed: true })}>Revelar cards</Btn>}
+      {hiddenMode
+        ? <Btn variant="primary" disabled={busy} onClick={() => act({ revealed: true })}>Revelar cards</Btn>
+        : <Btn disabled={busy} onClick={() => act({ revealed: false })} title="Cada pessoa volta a ver só os próprios cards, até você revelar">Esconder cards</Btn>}
       <Btn disabled={busy} onClick={() => act({ settings: { votingOpen: !state.settings.votingOpen } })}>
         {state.settings.votingOpen ? 'Fechar votação' : 'Abrir votação'}
       </Btn>

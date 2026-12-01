@@ -432,8 +432,11 @@ function registerRetroBoard(app, { getSql, authenticateToken }) {
     const b = await managed(req);
     if (b.status !== 'aberta') throw fail(400, 'Esta retro já foi encerrada');
     const body = req.body || {};
-    const settings = B.cleanSettings(body.settings || {}, b.settings);
-    const revealed = body.revealed === true ? true : b.revealed;
+    // "Esconder cards" (revealed: false) volta a ocultar e liga o ocultar se o quadro foi criado sem: esconder não expõe
+    // ninguém, ao contrário de desligar o anônimo (que segue só na criação, ver cleanSettings).
+    const esconder = body.revealed === false;
+    const settings = { ...B.cleanSettings(body.settings || {}, b.settings), ...(esconder && { hideUntilReveal: true }) };
+    const revealed = body.revealed === true ? true : esconder ? false : b.revealed;
     let timerEnds = b.timer_ends_at;
     if (body.timer === null) timerEnds = null;
     else if (body.timer && Number.isInteger(body.timer.minutes) && body.timer.minutes >= 1 && body.timer.minutes <= 60) {
