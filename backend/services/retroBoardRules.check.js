@@ -44,6 +44,24 @@ const data = (b) => ({ board: b, cards, votes, comments, participants: people })
   assert.equal(v.me.votesLeft, null);
 }
 
+// ---- Reações: somadas no grupo, na ordem de REACTIONS, só as usadas; "who" só sem anonimato; oculto não leva nada
+{
+  const reactions = [
+    { card_id: 11, participant_id: 1, emoji: '❤️' }, { card_id: 10, participant_id: 2, emoji: '❤️' },
+    { card_id: 10, participant_id: 1, emoji: '👍' }, { card_id: 12, participant_id: 2, emoji: '🚀' },
+  ];
+  const anon = B.viewFor({ ...data(board({ revealed: true })), reactions, meId: 2 });
+  assert.deepEqual(anon.cards.find(c => c.id === 10).reactions, [
+    { emoji: '👍', count: 1, mine: false }, { emoji: '❤️', count: 2, mine: true },
+  ], 'grupo 10+11: 👍 da Ana, ❤️ dos dois; sem nomes no anônimo');
+  assert.deepEqual(anon.reactionOptions, B.REACTIONS);
+  const nomes = B.viewFor({ ...data(board({ revealed: true, settings: { anonymous: false, hideUntilReveal: true, votesPerPerson: 0, votingOpen: true } })), reactions, meId: 1 });
+  assert.deepEqual(nomes.cards.find(c => c.id === 12).reactions, [{ emoji: '🚀', count: 1, mine: false, who: ['Beto'] }]);
+  const oculto = B.viewFor({ ...data(board()), reactions, meId: 2 });
+  assert.equal(oculto.cards.find(c => c.id === 10).reactions, undefined, 'card oculto não leva reações');
+  assert.equal(B.viewFor({ ...data(board({ revealed: true })), meId: 2 }).cards[0].reactions.length, 0, 'sem reações: lista vazia');
+}
+
 // ---- Voto
 {
   const b = board({ revealed: true });

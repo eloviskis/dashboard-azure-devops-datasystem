@@ -68,6 +68,13 @@ async function initRetroBoardSchema(sql) {
       PRIMARY KEY (card_id, participant_id)
     )`;
   await sql`
+    CREATE TABLE IF NOT EXISTS retro_board_reaction (
+      card_id INTEGER NOT NULL REFERENCES retro_board_card(id) ON DELETE CASCADE,
+      participant_id INTEGER NOT NULL REFERENCES retro_board_participant(id) ON DELETE CASCADE,
+      emoji TEXT NOT NULL,
+      PRIMARY KEY (card_id, participant_id, emoji)
+    )`;
+  await sql`
     CREATE TABLE IF NOT EXISTS retro_board_comment (
       id SERIAL PRIMARY KEY,
       card_id INTEGER NOT NULL REFERENCES retro_board_card(id) ON DELETE CASCADE,
@@ -114,14 +121,16 @@ function registerRetroBoard(app, { getSql, authenticateToken }) {
 
   async function loadData(board) {
     const sql = db();
-    const [cards, votes, comments, participants] = await Promise.all([
+    const [cards, votes, comments, participants, reactions] = await Promise.all([
       sql`SELECT id, col, participant_id, text, images, parent_id, created_at FROM retro_board_card WHERE board_id = ${board.id} ORDER BY created_at, id`,
       sql`SELECT v.card_id, v.participant_id FROM retro_board_vote v JOIN retro_board_card c ON c.id = v.card_id WHERE c.board_id = ${board.id}`,
       sql`SELECT m.id, m.card_id, m.participant_id, m.text, m.created_at FROM retro_board_comment m
           JOIN retro_board_card c ON c.id = m.card_id WHERE c.board_id = ${board.id} ORDER BY m.created_at, m.id`,
       sql`SELECT id, name FROM retro_board_participant WHERE board_id = ${board.id}`,
+      sql`SELECT r.card_id, r.participant_id, r.emoji FROM retro_board_reaction r JOIN retro_board_card c ON c.id = r.card_id
+          WHERE c.board_id = ${board.id}`,
     ]);
-    return { cards, votes, comments, participants };
+    return { cards, votes, comments, participants, reactions };
   }
 
   // ================================================================ público (link)
@@ -263,6 +272,18 @@ function registerRetroBoard(app, { getSql, authenticateToken }) {
     await db()`DELETE FROM retro_board_vote WHERE participant_id = ${me.id} AND card_id = ANY(${groupIds})`;
     await bump(board.id);
     res.json({ ok: true });
+  }));
+
+  // Reação: liga/desliga o emoji da pessoa no grupo do card (fica na raiz, como voto e comentário).
+  pub.post('/:token/cards/:id/reactions', wrap(async (req, res) => {
+    const { board, me, root, groupIds } = await cardCtx(req);
+    const emoji = String(req.body?.emoji ?? '');
+    if (!B.REACTIONS.includes(emoji)) throw fail(400, 'Reação não disponível');
+    const sql = db();
+    const del = await sql`DELETE FROM retro_board_reaction WHERE participant_id = ${me.id} AND emoji = ${emoji} AND card_id = ANY(${groupIds}) RETURNING card_id`;
+    if (!del.length) await sql`INSERT INTO retro_board_reaction (card_id, participant_id, emoji) VALUES (${root.id}, ${me.id}, ${emoji}) ON CONFLICT DO NOTHING`;
+    await bump(board.id);
+    res.json({ on: !del.length });
   }));
 
   pub.post('/:token/cards/:id/comments', wrap(async (req, res) => {

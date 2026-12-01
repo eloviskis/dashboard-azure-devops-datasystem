@@ -112,11 +112,15 @@ export interface BoardSummary {
 }
 export interface BoardItem { id: number; text: string; images: string[]; author: string | null; mine: boolean }
 export interface BoardComment { id: number; text: string; author: string | null; mine: boolean }
-export interface BoardCard { id: number; col: number; hidden: boolean; items?: BoardItem[]; votes?: number; myVote?: boolean; comments?: BoardComment[] }
+export interface BoardReaction { emoji: string; count: number; mine: boolean; who?: string[] } // who: só em quadro com nomes
+export interface BoardCard {
+  id: number; col: number; hidden: boolean; items?: BoardItem[]; votes?: number; myVote?: boolean; comments?: BoardComment[];
+  reactions?: BoardReaction[];
+}
 export interface BoardState {
   v: number; unchanged?: boolean; title: string; teamLabel: string; date: string | null; status: string;
   columns: BoardColumn[]; settings: BoardSettings; revealed: boolean; timerEndsAt: string | null; serverNow: string;
-  participants: number; gifProvider: 'klipy' | 'giphy' | null; cards: BoardCard[];
+  participants: number; gifProvider: 'klipy' | 'giphy' | null; cards: BoardCard[]; reactionOptions?: string[];
   me: { id: number; name: string; votesUsed: number; votesLeft: number | null };
 }
 export interface Gif { src: string; preview: string; title: string }
@@ -161,6 +165,7 @@ export function boardApi(token: string) {
     vote: (id: number) => call('POST', `/cards/${id}/vote`),
     unvote: (id: number) => call('DELETE', `/cards/${id}/vote`),
     comment: (id: number, text: string) => call('POST', `/cards/${id}/comments`, { text }),
+    react: (id: number, emoji: string) => call<{ on: boolean }>('POST', `/cards/${id}/reactions`, { emoji }), // liga/desliga
     deleteComment: (id: number) => call('DELETE', `/comments/${id}`),
     group: (id: number, into: number) => call('POST', `/cards/${id}/group`, { into }),
     ungroup: (id: number) => call('POST', `/cards/${id}/ungroup`),

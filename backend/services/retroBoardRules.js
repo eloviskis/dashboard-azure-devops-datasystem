@@ -167,11 +167,14 @@ function cleanSettings(input = {}, prev = null) {
 
 const isVisible = (card, board, meId) => card.participant_id === meId || !board.settings.hideUntilReveal || board.revealed;
 
+// Reações dos cards: conjunto fixo (a tela recebe a lista no estado). Cada pessoa usa cada emoji uma vez por grupo.
+const REACTIONS = ['👍', '❤️', '😂', '🎉', '😮', '😢', '🔥', '👏', '🤔', '🚀'];
+
 // Grupo = card raiz + os que foram agrupados nele (parent_id aponta sempre pra raiz).
 const groupOf = (root, cards) => [root, ...cards.filter(k => k.parent_id === root.id)];
 
 // O que o participante meId recebe. Card oculto vai só com id e coluna; com quadro anônimo, nome nenhum sai.
-function viewFor({ board, cards, votes, comments, participants, meId }) {
+function viewFor({ board, cards, votes, comments, participants, meId, reactions = [] }) {
   const anon = !!board.settings.anonymous;
   const nameOf = (id) => participants.find(p => p.id === id)?.name || 'Anônimo';
   const author = (pid) => (anon ? null : nameOf(pid));
@@ -186,6 +189,11 @@ function viewFor({ board, cards, votes, comments, participants, meId }) {
       votes: gv.length, myVote: gv.some(v => v.participant_id === meId),
       comments: comments.filter(m => ids.includes(m.card_id))
         .map(m => ({ id: m.id, text: m.text, author: author(m.participant_id), mine: m.participant_id === meId })),
+      // Na ordem de REACTIONS, só as usadas; quem reagiu só sai em quadro com nomes
+      reactions: REACTIONS.map(emoji => {
+        const rs = reactions.filter(r => r.emoji === emoji && ids.includes(r.card_id));
+        return { emoji, count: rs.length, mine: rs.some(r => r.participant_id === meId), ...(anon ? {} : { who: rs.map(r => nameOf(r.participant_id)) }) };
+      }).filter(r => r.count),
     };
   });
   const used = votes.filter(v => v.participant_id === meId).length;
@@ -194,7 +202,7 @@ function viewFor({ board, cards, votes, comments, participants, meId }) {
     title: board.title, date: board.date, status: board.status, columns: board.columns, settings: board.settings,
     revealed: board.revealed, timerEndsAt: board.timer_ends_at, participants: participants.length,
     me: { id: meId, name: nameOf(meId), votesUsed: used, votesLeft: limit ? Math.max(0, limit - used) : null },
-    cards: out,
+    cards: out, reactionOptions: REACTIONS,
   };
 }
 
@@ -281,6 +289,6 @@ function parseGiphy(json) {
 }
 
 module.exports = {
-  TEMPLATES, cleanBoardColumns, cleanSettings, isVisible, viewFor, voteError, toRetroColumns, sniffImage, isAllowedImageUrl, cleanImages,
+  TEMPLATES, REACTIONS, cleanBoardColumns, cleanSettings, isVisible, viewFor, voteError, toRetroColumns, sniffImage, isAllowedImageUrl, cleanImages,
   parseKlipy, parseGiphy,
 };

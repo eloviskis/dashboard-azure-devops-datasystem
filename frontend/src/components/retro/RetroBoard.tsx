@@ -208,6 +208,7 @@ const CardView: React.FC<{
   const [showComments, setShowComments] = useState(false);
   const [comment, setComment] = useState('');
   const [grouping, setGrouping] = useState(false);
+  const [reacting, setReacting] = useState(false);
   const [over, setOver] = useState(false);
 
   if (card.hidden) {
@@ -262,6 +263,20 @@ const CardView: React.FC<{
         </div>
       ))}
 
+      {/* Reações: clicar liga/desliga a sua; em quadro com nomes, o título mostra quem reagiu */}
+      {!!card.reactions?.length && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          {card.reactions.map(r => (
+            <button key={r.emoji} type="button" aria-pressed={r.mine} onClick={() => run(() => api.react(card.id, r.emoji))}
+              title={r.who?.length ? r.who.join(', ') : r.mine ? 'Tirar minha reação' : 'Reagir também'}
+              aria-label={`${r.emoji} ${r.count}${r.mine ? ', você reagiu' : ''}`}
+              className={chip} style={r.mine ? { background: NOTE_INK, color: '#fff', borderColor: NOTE_INK } : { borderColor: INK_SOFT }}>
+              {r.emoji} {r.count}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-1.5 pt-1">
         <button type="button" aria-pressed={!!card.myVote} disabled={!canVote}
           onClick={() => run(() => (card.myVote ? api.unvote(card.id) : api.vote(card.id)))}
@@ -274,7 +289,19 @@ const CardView: React.FC<{
         </button>
         <button type="button" aria-expanded={grouping} onClick={() => setGrouping(g => !g)} className={chip} style={{ borderColor: INK_SOFT }}
           title="Juntar com outro card (ou arraste este card sobre outro)">⧉ Agrupar</button>
+        {!!state.reactionOptions?.length && (
+          <button type="button" aria-expanded={reacting} onClick={() => setReacting(v => !v)} className={chip} style={{ borderColor: INK_SOFT }}>😊 Reagir</button>
+        )}
       </div>
+
+      {reacting && (
+        <div role="group" aria-label="Escolha a reação" className="flex flex-wrap gap-0.5">
+          {(state.reactionOptions || []).map(e => (
+            <button key={e} type="button" aria-label={`Reagir com ${e}`} onClick={() => { setReacting(false); run(() => api.react(card.id, e)); }}
+              className="text-lg leading-none px-1 py-0.5 rounded hover:bg-white/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-dark-blue">{e}</button>
+          ))}
+        </div>
+      )}
 
       {grouping && (
         <Select aria-label="Agrupar com qual card" value="" className="!text-xs !py-1"
