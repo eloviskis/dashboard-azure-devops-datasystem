@@ -170,7 +170,7 @@ function dailyDigestEmail({ username, pendingCount, blockedCount, items }) {
   };
 }
 
-function adminOverviewDigestEmail({ impediments, totalImpediments, newImpediments, externalBlocks, resolvedImpediments, resolvedImpedimentsPeriodLabel, teamSummaries, flowMetrics, insight, engagementLeaderboard, teamEngagement, throughputAnalysisText }) {
+function adminOverviewDigestEmail({ impediments, totalImpediments, newImpediments, externalBlocks, resolvedImpediments, resolvedImpedimentsPeriodLabel, insight, engagementLeaderboard, teamEngagement, throughputAnalysisText }) {
   const formatWorkItemRow = (i, extra) =>
     `<li>#${i.work_item_id} — ${i.title || 'sem título'} <span style="color:#6b7280;">(${i.team || 'sem time'}, ${i.assigned_to || 'sem responsável'}${extra ? ', ' + extra : ''})</span></li>`;
 
@@ -190,42 +190,11 @@ function adminOverviewDigestEmail({ impediments, totalImpediments, newImpediment
     ? resolvedImpediments.map(i => `<li>#${i.work_item_id} — ${i.title || 'sem título'} <span style="color:#6b7280;">(${i.team || 'sem time'}, ${i.kind === 'bloqueio' ? 'bloqueio externo' : 'impedimento'}, resolvido em ${new Date(i.resolved_at).toLocaleDateString('pt-BR')})</span></li>`).join('')
     : `<li style="color:#6b7280;">Nenhum impedimento ou bloqueio resolvido (${resolvedImpedimentsPeriodLabel}).</li>`;
 
-  const teamRows = teamSummaries.map(t => `
-    <tr>
-      <td style="padding:6px 10px; border-bottom:1px solid #e5e7eb;">${t.team}</td>
-      <td style="padding:6px 10px; border-bottom:1px solid #e5e7eb; text-align:center;">${t.in_progress}</td>
-      <td style="padding:6px 10px; border-bottom:1px solid #e5e7eb; text-align:center;">${t.delivered_7d}</td>
-      <td style="padding:6px 10px; border-bottom:1px solid #e5e7eb; text-align:center;">${t.open_bugs}</td>
-    </tr>`).join('');
-
   const insightBlock = insight ? `
     <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:14px 16px; margin-bottom:20px;">
       <strong style="color:#0369a1;">🤖 Análise da semana</strong>
       <p style="margin:8px 0 0; color:#0c4a6e;">${insight}</p>
     </div>` : '';
-
-  const flowBlock = flowMetrics ? `
-    <h3 style="color:#111827; margin: 20px 0 8px;">📈 Fluxo da semana (últimos 7 dias)</h3>
-    <table style="width:100%; border-collapse:collapse; font-size:14px;">
-      <tbody>
-        <tr>
-          <td style="padding:6px 10px; border-bottom:1px solid #e5e7eb;">Itens entregues</td>
-          <td style="padding:6px 10px; border-bottom:1px solid #e5e7eb; text-align:right;"><strong>${flowMetrics.deliveredCount}</strong></td>
-        </tr>
-        <tr>
-          <td style="padding:6px 10px; border-bottom:1px solid #e5e7eb;">Cycle time médio / P85</td>
-          <td style="padding:6px 10px; border-bottom:1px solid #e5e7eb; text-align:right;"><strong>${flowMetrics.cycleTimeAvg}d / ${flowMetrics.cycleTimeP85}d</strong></td>
-        </tr>
-        <tr>
-          <td style="padding:6px 10px; border-bottom:1px solid #e5e7eb;">Lead time médio</td>
-          <td style="padding:6px 10px; border-bottom:1px solid #e5e7eb; text-align:right;"><strong>${flowMetrics.leadTimeAvg}d</strong></td>
-        </tr>
-        <tr>
-          <td style="padding:6px 10px;">WIP atual (itens em andamento)</td>
-          <td style="padding:6px 10px; text-align:right;"><strong>${flowMetrics.totalWip}</strong></td>
-        </tr>
-      </tbody>
-    </table>` : '';
 
   const throughputAnalysisBlock = throughputAnalysisText ? `
     <div style="background:#f9fafb; border:1px solid #e5e7eb; border-radius:8px; padding:14px 16px; margin: 20px 0;">
@@ -291,19 +260,6 @@ function adminOverviewDigestEmail({ impediments, totalImpediments, newImpediment
       <ul>${externalBlockRows}</ul>
       <h3 style="color:#111827; margin: 20px 0 8px;">✅ Impedimentos e bloqueios resolvidos (${resolvedImpedimentsPeriodLabel})</h3>
       <ul>${resolvedRows}</ul>
-      <h3 style="color:#111827; margin: 20px 0 8px;">👥 Visão geral por time</h3>
-      <table style="width:100%; border-collapse:collapse; font-size:14px;">
-        <thead>
-          <tr style="background:#f3f4f6;">
-            <th style="padding:6px 10px; text-align:left;">Time</th>
-            <th style="padding:6px 10px;">Em andamento</th>
-            <th style="padding:6px 10px;">Entregues (7d)</th>
-            <th style="padding:6px 10px;">Bugs abertos</th>
-          </tr>
-        </thead>
-        <tbody>${teamRows}</tbody>
-      </table>
-      ${flowBlock}
       ${throughputAnalysisBlock}
       ${engagementBlock}
       ${teamEngagementBlock}

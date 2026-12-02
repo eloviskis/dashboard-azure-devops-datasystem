@@ -4225,7 +4225,7 @@ async function runAdminOverviewDigest(overrideRecipients) {
   const lastMondayStr = lastMonday.toISOString();
   const nowStr = now.toISOString();
 
-  const [impedimentRows, newImpedimentRows, externalBlockRows, inProgressRows, deliveredRows, bugRows, closedItemRows, reviewedPrRows, devNameRows, resolvedImpedimentRows, devTeamMap, prThroughputRows] = await Promise.all([
+  const [impedimentRows, newImpedimentRows, externalBlockRows, reviewedPrRows, devNameRows, resolvedImpedimentRows, devTeamMap, prThroughputRows] = await Promise.all([
     sql`
       SELECT work_item_id, title, team, assigned_to,
         GREATEST(0, EXTRACT(DAY FROM NOW() - COALESCE(changed_date, created_date)::timestamp))::int AS days_stopped,
@@ -4251,35 +4251,6 @@ async function runAdminOverviewDigest(overrideRecipients) {
       WHERE bloqueio = true
         AND state NOT IN ('Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto','Removed')
       ORDER BY team, work_item_id
-    `,
-    sql`
-      SELECT team, COUNT(*) AS count FROM work_items
-      WHERE team IS NOT NULL AND team != ''
-        AND state NOT IN ('Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto','Removed')
-      GROUP BY team
-    `,
-    sql`
-      SELECT team, COUNT(*) AS count FROM work_items
-      WHERE team IS NOT NULL AND team != ''
-        AND state IN ('Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto')
-        AND changed_date >= ${sevenDaysAgoStr}
-      GROUP BY team
-    `,
-    sql`
-      SELECT team, COUNT(*) AS count FROM work_items
-      WHERE team IS NOT NULL AND team != ''
-        AND type = 'Bug'
-        AND state NOT IN ('Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto','Removed')
-      GROUP BY team
-    `,
-    // Itens entregues na semana com datas para cycle time (fechamento - ativação) e lead time (fechamento - criação).
-    // Mesma fórmula de fallback usada em frontend/src/hooks/useAzureDevOpsData.ts, com first_activation_date
-    // como início do cycle time (tempo realmente em andamento) em vez de created_date (tempo total, isso é lead time).
-    sql`
-      SELECT created_date, first_activation_date, closed_date, effective_closed_date FROM work_items
-      WHERE state IN ('Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto')
-        AND (closed_date IS NOT NULL OR effective_closed_date IS NOT NULL) AND created_date IS NOT NULL
-        AND changed_date >= ${sevenDaysAgoStr}
     `,
     // PRs ativas ou fechadas nos últimos 7 dias, pra ranking de engajamento em code review.
     sql`
@@ -4307,19 +4278,6 @@ async function runAdminOverviewDigest(overrideRecipients) {
     `,
   ]);
 
-  const teamMap = new Map();
-  const ensureTeam = (team) => {
-    if (!teamMap.has(team)) teamMap.set(team, { team, in_progress: 0, delivered_7d: 0, open_bugs: 0 });
-    return teamMap.get(team);
-  };
-  for (const r of inProgressRows) ensureTeam(r.team).in_progress = Number(r.count);
-  for (const r of deliveredRows) ensureTeam(r.team).delivered_7d = Number(r.count);
-  for (const r of bugRows) ensureTeam(r.team).open_bugs = Number(r.count);
-  // Só mostra times com pelo menos 1 entrega nos últimos 7 dias — times zerados não aparecem na tabela.
-  const teamSummaries = [...teamMap.values()]
-    .filter(t => t.delivered_7d > 0)
-    .sort((a, b) => b.delivered_7d - a.delivered_7d);
-
   const impediments = impedimentRows.map(r => ({ ...r, days_stopped: Number(r.days_stopped) }));
   const totalImpediments = impedimentRows[0]?.total_count ? Number(impedimentRows[0].total_count) : 0;
   const newImpediments = newImpedimentRows.map(r => ({ ...r, days_stopped: Number(r.days_stopped) }));
@@ -4330,18 +4288,9 @@ async function runAdminOverviewDigest(overrideRecipients) {
   const lastWeekThroughput = computeThroughputWeek(prThroughputRows, lastMondayStr, thisMondayStr);
   const throughputAnalysisText = buildThroughputAnalysisText(currentWeekThroughput, lastWeekThroughput);
 
-  const { leadTimes, cycleTimes } = computeFlowTimes(closedItemRows);
-
-  const flowMetrics = {
-    deliveredCount: closedItemRows.length,
-    cycleTimeAvg: average(cycleTimes),
-    cycleTimeP85: percentile85(cycleTimes),
-    leadTimeAvg: average(leadTimes),
-    // Soma de todos os times (não só os com entrega, que é o que teamSummaries virou) — WIP total real da operação.
-    totalWip: [...teamMap.values()].reduce((sum, t) => sum + t.in_progress, 0),
-  };
-
-  if (!teamSummaries.length && !impediments.length) return;
+  // "Visão geral por time" e "Fluxo da semana" saíram do e-mail (e da análise da IA) até os números serem validados
+  // com a gestão (ver no git a versão anterior desta função).
+  if (!impediments.length) return;
 
   const engagementLeaderboard = getReviewEngagementLeaderboard(reviewedPrRows, devNameRows.map(r => r.dev));
   const teamEngagement = getReviewEngagementByTeam(reviewedPrRows, devNameRows.map(r => r.dev), devTeamMap);
@@ -4352,12 +4301,10 @@ async function runAdminOverviewDigest(overrideRecipients) {
     impedimentos_novos_semana: newImpediments.map(i => ({ titulo: i.title, time: i.team, dias_parado: i.days_stopped })),
     tarefas_bloqueio_externo: externalBlocks.map(i => ({ titulo: i.title, time: i.team })),
     impedimentos_bloqueios_resolvidos_semana: resolvedImpediments.map(i => ({ titulo: i.title, time: i.team, tipo: i.kind })),
-    times: teamSummaries,
-    fluxo_semanal: flowMetrics,
     ranking_engajamento_code_review: engagementLeaderboard,
   }).catch(err => { console.error('❌ generateWeeklyInsight error:', err.message); return null; });
 
-  const { subject, html } = emailService.adminOverviewDigestEmail({ impediments, totalImpediments, newImpediments, externalBlocks, resolvedImpediments, resolvedImpedimentsPeriodLabel, teamSummaries, flowMetrics, insight, engagementLeaderboard, teamEngagement, throughputAnalysisText });
+  const { subject, html } = emailService.adminOverviewDigestEmail({ impediments, totalImpediments, newImpediments, externalBlocks, resolvedImpediments, resolvedImpedimentsPeriodLabel, insight, engagementLeaderboard, teamEngagement, throughputAnalysisText });
   for (const to of admins) {
     await emailService.sendEmail({ to, subject, html, log: { sql, type: 'admin_overview_digest' } });
   }
