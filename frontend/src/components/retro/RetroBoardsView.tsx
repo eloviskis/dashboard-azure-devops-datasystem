@@ -42,7 +42,11 @@ const NewBoardModal: React.FC<{ ctx: RetroCtx; onClose: () => void; onCreated: (
   const outrosTimes = azdoTeams.filter(k => !ctx.config.teams.some(t => t.key === k));
 
   const defaultTitle = `${ctx.teamLabel(teamKey)} ${fmtDate(date)}`.trim();
-  const pick = (id: string) => { setTpl(id); const t = templates?.find(x => x.id === id); if (t) setColumns(t.columns.map(c => ({ ...c }))); };
+  const pick = (id: string) => {
+    setTpl(id);
+    const t = templates?.find(x => x.id === id);
+    if (t) { setColumns(t.columns.map(c => ({ ...c }))); if (t.layout) setLayout(t.layout); }
+  };
   const chosen = templates?.find(x => x.id === tpl);
   const groupOf = (t: BoardTemplate) => t.group || 'Outros';
   const groups = [...new Set((templates || []).map(groupOf))];
@@ -86,7 +90,7 @@ const NewBoardModal: React.FC<{ ctx: RetroCtx; onClose: () => void; onCreated: (
             {!templates && <option>Carregando…</option>}
             {groups.map(g => (
               <optgroup key={g} label={g}>
-                {templates!.filter(t => groupOf(t) === g).map(t => <option key={t.id} value={t.id}>{t.name} ({t.columns.length} colunas)</option>)}
+                {templates!.filter(t => groupOf(t) === g).map(t => <option key={t.id} value={t.id}>{t.name} ({t.columns.length} {t.layout === 'livre' ? 'áreas' : 'colunas'})</option>)}
               </optgroup>
             ))}
           </Select>
@@ -94,7 +98,7 @@ const NewBoardModal: React.FC<{ ctx: RetroCtx; onClose: () => void; onCreated: (
         {chosen?.description && (
           <p className="text-xs text-ds-text -mt-2">
             {chosen.description}
-            {chosen.source && <> · <a href={chosen.source} target="_blank" rel="noopener noreferrer" className="text-ds-green hover:underline">Fonte: FunRetrospectives</a></>}
+            {chosen.source && <> · <a href={chosen.source} target="_blank" rel="noopener noreferrer" className="text-ds-green hover:underline">Fonte: {chosen.group}</a></>}
           </p>
         )}
 

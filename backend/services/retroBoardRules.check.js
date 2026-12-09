@@ -156,14 +156,18 @@ const data = (b) => ({ board: b, cards, votes, comments, participants: people })
   assert.equal(B.parseGiphy({ data: [], pagination: { total_count: 24, count: 24, offset: 0 } }).hasNext, false);
 }
 
-// ---- Modelos: ids únicos, nada cortado pelo cleanBoardColumns, fonte só das páginas pt de FunRetrospectives
-assert.equal(B.TEMPLATES.length, 15);
+// ---- Modelos: ids únicos, nada cortado pelo cleanBoardColumns, fonte de cada grupo do site dele;
+// os do Miroverse já vêm no board livre (o resto não diz o formato: fica o que a pessoa escolher)
+assert.equal(B.TEMPLATES.length, 23);
 assert.equal(new Set(B.TEMPLATES.map(t => t.id)).size, B.TEMPLATES.length, 'ids únicos');
+const FONTE = { FunRetrospectives: /^https:\/\/www\.funretrospectives\.com\/pt\/[a-z0-9-]+\/$/, Miroverse: /^https:\/\/miro\.com\/templates\/[a-z0-9-]+\/$/ };
 for (const t of B.TEMPLATES) {
   assert.deepEqual(B.cleanBoardColumns(t.columns), { columns: t.columns }, `${t.id}: colunas passam sem corte`);
   assert.ok(t.group && t.description, `${t.id}: grupo e descrição`);
-  if (t.source) assert.match(t.source, /^https:\/\/www\.funretrospectives\.com\/pt\/[a-z0-9-]+\/$/, `${t.id}: fonte`);
+  if (t.source) assert.match(t.source, FONTE[t.group], `${t.id}: fonte`);
+  assert.equal(t.layout, t.group === 'Miroverse' ? 'livre' : undefined, `${t.id}: formato`);
 }
 assert.equal(B.TEMPLATES.filter(t => t.group === 'FunRetrospectives' && t.source).length, 12);
+assert.equal(B.TEMPLATES.filter(t => t.group === 'Miroverse' && t.source).length, 8);
 
 console.log('retroBoardRules: ok');

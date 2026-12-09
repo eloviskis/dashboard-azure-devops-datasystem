@@ -6,6 +6,7 @@
 // Os de FunRetrospectives (só os da categoria em pt-BR): nomes das colunas são os da página (é o formato);
 // perguntas e descrição foram escritas aqui, com o link da página como fonte.
 const FR = 'https://www.funretrospectives.com/pt/';
+const MV = 'https://miro.com/templates/';
 const c = (name, description) => ({ name, description });
 const TEMPLATES = [
   {
@@ -140,6 +141,87 @@ const TEMPLATES = [
     columns: [
       c('Problemas', 'Que problema você percebe no time?'),
       c('Ações', 'Que ação ajudaria a resolver?'),
+    ],
+  },
+  // Os mais usados do Miroverse (galeria da comunidade do Miro), já no formato board livre (layout 'livre'): as
+  // colunas viram áreas. Nomes das áreas seguem o modelo; perguntas e descrição escritas aqui, com o link da fonte.
+  // O emoji no nome da área faz as vezes da ilustração do Miro (o nosso board desenha só as áreas).
+  {
+    id: 'barco-a-vela', name: 'Barco a Vela', group: 'Miroverse', layout: 'livre', source: `${MV}sailboat-retro/`,
+    description: 'O mais usado do Miroverse. O time é um barco a caminho de uma ilha: o que empurra, o que segura e o que pode afundar a viagem.',
+    columns: [
+      c('💨 Vento', 'O que nos empurrou para a frente neste ciclo?'),
+      c('⚓ Âncoras', 'O que nos segurou ou deixou tudo mais lento?'),
+      c('🪨 Rochas', 'Que riscos vemos no caminho daqui para a frente?'),
+      c('🏝️ Ilha', 'Aonde queremos chegar? Qual é o nosso objetivo?'),
+    ],
+  },
+  {
+    id: 'balao-de-ar-quente', name: 'Balão de Ar Quente', group: 'Miroverse', layout: 'livre', source: `${MV}the-hot-air-balloon-retrospective/`,
+    description: 'O que faz o time subir, o que pesa e o que está se formando no horizonte.',
+    columns: [
+      c('☀️ Céu aberto', 'O que está deixando o trabalho bom e o time feliz?'),
+      c('🔥 Ar quente', 'O que nos ajudou a chegar ao objetivo da sprint mais rápido?'),
+      c('🧳 Sacos de areia', 'O que pesou e nos fez andar mais devagar?'),
+      c('⛈️ Nuvens de tempestade', 'Que riscos podem atrapalhar as próximas sprints?'),
+    ],
+  },
+  {
+    id: 'estrela-do-mar', name: 'Estrela-do-mar', group: 'Miroverse', layout: 'livre', source: `${MV}starfish-retrospective/`,
+    description: 'Cinco braços para ajustar o jeito de trabalhar: o que começar, parar, manter e dosar.',
+    columns: [
+      c('🟢 Começar', 'O que ainda não fazemos e deveríamos começar?'),
+      c('🔴 Parar', 'O que não traz valor e deveríamos parar de fazer?'),
+      c('🔵 Continuar', 'O que funciona e deve continuar como está?'),
+      c('⬆️ Fazer mais', 'O que já fazemos e daria mais resultado se fizéssemos mais?'),
+      c('⬇️ Fazer menos', 'O que já fazemos e deveria acontecer menos?'),
+    ],
+  },
+  {
+    id: '4ls', name: '4Ls: Gostei, Aprendi, Faltou, Desejei', group: 'Miroverse', layout: 'livre', source: `${MV}4-ls-retrospective/`,
+    description: 'Olha o ciclo pelo que cada pessoa viveu, sem começar pelos problemas.',
+    columns: [
+      c('💚 Gostei', 'Do que você gostou neste ciclo?'),
+      c('📚 Aprendi', 'O que você aprendeu ou descobriu?'),
+      c('🕳️ Faltou', 'O que faltou para o trabalho fluir melhor?'),
+      c('✨ Desejei', 'O que você gostaria que tivesse acontecido?'),
+    ],
+  },
+  {
+    id: 'rosa-botao-espinho', name: 'Rosa, Botão e Espinho', group: 'Miroverse', layout: 'livre', source: `${MV}simple-rose-bud-thorn/`,
+    description: 'Simples e visual: o que floresceu, o que está para florescer e o que machucou.',
+    columns: [
+      c('🌹 Rosa', 'O que deu certo e floresceu?'),
+      c('🌱 Botão', 'Que oportunidade está começando e pode florescer?'),
+      c('🌵 Espinho', 'O que machucou ou atrapalhou?'),
+    ],
+  },
+  {
+    id: '4ps', name: '4Ps: Elogios, Problemas, Possibilidades, Planos', group: 'Miroverse', layout: 'livre', source: `${MV}4ps-retrospective/`,
+    description: 'Começa reconhecendo quem mandou bem e termina com o que o time vai fazer.',
+    columns: [
+      c('👏 Elogios', 'Quem ou o que merece reconhecimento?'),
+      c('⚠️ Problemas', 'Que problemas enfrentamos?'),
+      c('💡 Possibilidades', 'Que ideias ou caminhos podemos explorar?'),
+      c('📋 Planos', 'O que vamos fazer, e quem puxa?'),
+    ],
+  },
+  {
+    id: 'mural-de-kudos', name: 'Mural de Kudos', group: 'Miroverse', layout: 'livre', source: `${MV}kudos-cards-kudos-wall-basic/`,
+    description: 'Um mural para agradecer e reconhecer as pessoas do time. Seja específico e diga o porquê. Bom para abrir ou fechar a retro.',
+    columns: [
+      c('🙏 Obrigado!', 'Quem te ajudou neste ciclo? Agradeça e conte como.'),
+      c('🏅 Mandou bem!', 'Quem fez algo que merece ser celebrado?'),
+    ],
+  },
+  {
+    id: 'fim-de-ano', name: 'Retro de fim de ano', group: 'Miroverse', layout: 'livre', source: `${MV}reflection-island-end-of-year-team-retro/`,
+    description: 'Para fechar o ano celebrando: momentos, conquistas, aprendizados e o que vem por aí. Inspirado no "Reflection Island".',
+    columns: [
+      c('📸 Melhores momentos', 'Que momento do ano você quer lembrar? Vale foto e GIF.'),
+      c('🏆 Conquistas do time', 'Que vitórias, pequenas ou grandes, o time teve no ano?'),
+      c('📚 O que aprendemos', 'Que habilidade o time ganhou ou melhorou? Que lição os projetos deixaram?'),
+      c('🔭 Próximo ano', 'O que queremos para o trabalho e os projetos do ano que vem?'),
     ],
   },
 ];

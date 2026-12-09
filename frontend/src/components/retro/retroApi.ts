@@ -105,7 +105,8 @@ export const retroApi = {
 export interface BoardColumn { name: string; description: string }
 // layout: 'livre' = board estilo Miro (colunas viram áreas); quadro sem o campo é de colunas
 export interface BoardSettings { layout?: 'colunas' | 'livre'; anonymous: boolean; hideUntilReveal: boolean; votesPerPerson: number; votingOpen: boolean }
-export interface BoardTemplate { id: string; name: string; columns: BoardColumn[]; group?: string; description?: string; source?: string }
+// layout: formato que o modelo já pede (os do Miroverse vêm no board livre); sem ele, fica o que a pessoa escolheu
+export interface BoardTemplate { id: string; name: string; columns: BoardColumn[]; group?: string; description?: string; source?: string; layout?: 'colunas' | 'livre' }
 export interface BoardSummary {
   id: string; teamKey: string; title: string; date: string | null; token: string; status: 'aberta' | 'encerrada'; retroId: string | null;
   settings: BoardSettings; revealed: boolean; columns: BoardColumn[]; createdByName: string | null; createdAt: string;
