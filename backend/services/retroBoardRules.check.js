@@ -20,7 +20,7 @@ const data = (b) => ({ board: b, cards, votes, comments, participants: people })
 // ---- Ocultos até revelar: o card dos outros vai só com id e coluna (o texto não sai do servidor)
 {
   const v = B.viewFor({ ...data(board()), meId: 2 });
-  assert.deepEqual(v.cards.find(c => c.id === 10), { id: 10, col: 0, hidden: true }, 'card da Ana oculto pro Beto');
+  assert.deepEqual(v.cards.find(c => c.id === 10), { id: 10, col: 0, x: null, y: null, hidden: true }, 'card da Ana oculto pro Beto');
   assert.equal(v.cards.find(c => c.id === 12).hidden, false, 'o próprio card sempre aparece');
   assert.equal(JSON.stringify(v).includes('deploy rápido'), false, 'texto oculto não vaza no payload');
   assert.equal(v.cards.length, 2, 'card agrupado não aparece solto');
@@ -87,12 +87,27 @@ const data = (b) => ({ board: b, cards, votes, comments, participants: people })
 // ---- Configuração: anonimato e ocultar não mudam depois de criado
 {
   const created = B.cleanSettings({ votesPerPerson: '5' });
-  assert.deepEqual(created, { anonymous: true, hideUntilReveal: true, votesPerPerson: 5, votingOpen: true });
+  assert.deepEqual(created, { layout: 'colunas', anonymous: true, hideUntilReveal: true, votesPerPerson: 5, votingOpen: true });
   const later = B.cleanSettings({ anonymous: false, hideUntilReveal: false, votingOpen: false, votesPerPerson: 99 }, created);
-  assert.deepEqual(later, { anonymous: true, hideUntilReveal: true, votesPerPerson: 5, votingOpen: false });
+  assert.deepEqual(later, { layout: 'colunas', anonymous: true, hideUntilReveal: true, votesPerPerson: 5, votingOpen: false });
   assert.ok(B.cleanBoardColumns([]).error);
   assert.ok(B.cleanBoardColumns(Array(11).fill({ name: 'x' })).error);
   assert.equal(B.cleanBoardColumns([{ name: ' ' }]).columns[0].name, 'Coluna 1');
+}
+
+// ---- Board livre: layout só na criação (quadro antigo sem o campo = colunas), posição validada e enviada na visão
+{
+  assert.equal(B.cleanSettings({ layout: 'livre' }).layout, 'livre');
+  assert.equal(B.cleanSettings({ layout: 'qualquer' }).layout, 'colunas');
+  assert.equal(B.cleanSettings({ layout: 'colunas' }, { ...B.cleanSettings({ layout: 'livre' }) }).layout, 'livre', 'não muda depois de criado');
+  assert.equal(B.cleanSettings({ layout: 'livre' }, { anonymous: true, hideUntilReveal: true, votesPerPerson: 3, votingOpen: true }).layout, 'colunas', 'quadro antigo');
+  assert.deepEqual(B.cleanPos({ x: 0, y: 20000 }), { x: 0, y: 20000 });
+  for (const p of [{}, { x: 1 }, { x: -1, y: 0 }, { x: 1.5, y: 0 }, { x: 20001, y: 0 }, { x: '7', y: 'a' }, null]) assert.equal(B.cleanPos(p), null, JSON.stringify(p));
+  const posCards = cards.map(c => ({ ...c, x: c.id * 10, y: c.id }));
+  const oculto = B.viewFor({ ...data(board()), cards: posCards, meId: 2 });
+  assert.deepEqual(oculto.cards.find(c => c.id === 10), { id: 10, col: 0, x: 100, y: 10, hidden: true }, 'oculto leva a posição (pro 🙈 ficar no lugar)');
+  const aberto = B.viewFor({ ...data(board({ revealed: true })), cards: posCards, meId: 2 }).cards.find(c => c.id === 10);
+  assert.deepEqual([aberto.x, aberto.y], [100, 10], 'grupo usa a posição da raiz');
 }
 
 // ---- Imagens

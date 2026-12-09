@@ -154,15 +154,25 @@ function cleanBoardColumns(cols) {
 
 // anonymous e hideUntilReveal só valem na criação: ligar o nome depois exporia quem escreveu achando que era anônimo.
 // (O ocultar ainda pode ser ligado depois pelo "Esconder cards" do facilitador — ver PATCH em retroBoard.js.)
+// layout também é só na criação: 'colunas' (como o EasyRetro) ou 'livre' (board estilo Miro, cada coluna é uma área).
+// Quadro criado antes do layout existir não tem o campo: conta como 'colunas'.
 function cleanSettings(input = {}, prev = null) {
   const n = parseInt(input.votesPerPerson, 10);
   const votesPerPerson = Number.isInteger(n) && n >= 0 && n <= 20 ? n : (prev ? prev.votesPerPerson : 3);
   return {
+    layout: (prev ? prev.layout : input.layout) === 'livre' ? 'livre' : 'colunas',
     anonymous: prev ? prev.anonymous : input.anonymous !== false,
     hideUntilReveal: prev ? prev.hideUntilReveal : input.hideUntilReveal !== false,
     votesPerPerson,
     votingOpen: typeof input.votingOpen === 'boolean' ? input.votingOpen : (prev ? prev.votingOpen : true),
   };
+}
+
+// Posição do card no board livre: inteiros de 0 a 20000 (unidades do board, ver retroCanvas.ts no frontend).
+function cleanPos(body) {
+  const x = Number(body?.x), y = Number(body?.y);
+  const ok = (n) => Number.isInteger(n) && n >= 0 && n <= 20000;
+  return ok(x) && ok(y) ? { x, y } : null;
 }
 
 const isVisible = (card, board, meId) => card.participant_id === meId || !board.settings.hideUntilReveal || board.revealed;
@@ -173,18 +183,19 @@ const REACTIONS = ['👍', '❤️', '😂', '🎉', '😮', '😢', '🔥', '�
 // Grupo = card raiz + os que foram agrupados nele (parent_id aponta sempre pra raiz).
 const groupOf = (root, cards) => [root, ...cards.filter(k => k.parent_id === root.id)];
 
-// O que o participante meId recebe. Card oculto vai só com id e coluna; com quadro anônimo, nome nenhum sai.
+// O que o participante meId recebe. Card oculto vai só com id, coluna e posição; com quadro anônimo, nome nenhum sai.
 function viewFor({ board, cards, votes, comments, participants, meId, reactions = [] }) {
   const anon = !!board.settings.anonymous;
   const nameOf = (id) => participants.find(p => p.id === id)?.name || 'Anônimo';
   const author = (pid) => (anon ? null : nameOf(pid));
   const out = cards.filter(c => !c.parent_id).map(root => {
     const group = groupOf(root, cards).filter(k => isVisible(k, board, meId));
-    if (!isVisible(root, board, meId)) return { id: root.id, col: root.col, hidden: true };
+    const pos = { x: root.x ?? null, y: root.y ?? null };
+    if (!isVisible(root, board, meId)) return { id: root.id, col: root.col, ...pos, hidden: true };
     const ids = group.map(k => k.id);
     const gv = votes.filter(v => ids.includes(v.card_id));
     return {
-      id: root.id, col: root.col, hidden: false,
+      id: root.id, col: root.col, ...pos, hidden: false,
       items: group.map(k => ({ id: k.id, text: k.text, images: k.images || [], author: author(k.participant_id), mine: k.participant_id === meId })),
       votes: gv.length, myVote: gv.some(v => v.participant_id === meId),
       comments: comments.filter(m => ids.includes(m.card_id))
@@ -289,6 +300,6 @@ function parseGiphy(json) {
 }
 
 module.exports = {
-  TEMPLATES, REACTIONS, cleanBoardColumns, cleanSettings, isVisible, viewFor, voteError, toRetroColumns, sniffImage, isAllowedImageUrl, cleanImages,
+  TEMPLATES, REACTIONS, cleanBoardColumns, cleanSettings, cleanPos, isVisible, viewFor, voteError, toRetroColumns, sniffImage, isAllowedImageUrl, cleanImages,
   parseKlipy, parseGiphy,
 };

@@ -22,6 +22,9 @@ const NewBoardModal: React.FC<{ ctx: RetroCtx; onClose: () => void; onCreated: (
   const [title, setTitle] = useState('');
   const [tpl, setTpl] = useState('');
   const [columns, setColumns] = useState<BoardColumn[]>([]);
+  const [layout, setLayout] = useState<'colunas' | 'livre'>('colunas');
+  const livre = layout === 'livre';
+  const nomeCol = livre ? 'área' : 'coluna';
   const [anonymous, setAnonymous] = useState(true);
   const [hide, setHide] = useState(true);
   const [votes, setVotes] = useState(3);
@@ -50,7 +53,7 @@ const NewBoardModal: React.FC<{ ctx: RetroCtx; onClose: () => void; onCreated: (
       const b = await retroApi.createBoard({
         teamKey, title: title.trim() || defaultTitle, date: date || null,
         columns: columns.map(c => ({ name: c.name.trim(), description: c.description.trim() })),
-        settings: { anonymous, hideUntilReveal: hide, votesPerPerson: votes },
+        settings: { layout, anonymous, hideUntilReveal: hide, votesPerPerson: votes },
       });
       // Time novo na Retrô (o servidor já cadastrou): aparece nos filtros sem recarregar a página
       if (!ctx.config.teams.some(t => t.key === teamKey)) ctx.setTeams([...ctx.config.teams, { key: teamKey, label: teamKey, aliases: [] }]);
@@ -95,19 +98,36 @@ const NewBoardModal: React.FC<{ ctx: RetroCtx; onClose: () => void; onCreated: (
           </p>
         )}
 
+        <fieldset>
+          <legend className="text-xs font-medium text-ds-text mb-1">Formato</legend>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {([
+              ['colunas', 'Colunas', 'Como no EasyRetro: cada coluna é uma lista de cards.'],
+              ['livre', 'Board livre', 'Como no Miro: as colunas viram áreas de um board, e cada post-it fica onde for solto.'],
+            ] as const).map(([v, nome, desc]) => (
+              <label key={v} className={`flex items-start gap-2 rounded-lg border p-2 text-sm cursor-pointer ${layout === v ? 'border-ds-green bg-ds-green/10' : 'border-ds-border'}`}>
+                <input type="radio" name="formato-retro" className="mt-1" checked={layout === v} onChange={() => setLayout(v)} />
+                <span className="text-ds-light-text">{nome}<span className="block text-xs text-ds-text">{desc}</span></span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
         <fieldset className="space-y-2">
-          <legend className="text-xs font-medium text-ds-text mb-1">Colunas (dá para mudar à vontade)</legend>
+          <legend className="text-xs font-medium text-ds-text mb-1">
+            {livre ? 'Áreas do board (dá para mudar à vontade; com 4 áreas, ficam em quadrantes)' : 'Colunas (dá para mudar à vontade)'}
+          </legend>
           {columns.map((c, i) => (
             <div key={i} className="flex items-start gap-2">
               <span aria-hidden className="w-3 h-3 rounded-sm mt-3 shrink-0" style={{ background: NOTE_COLORS[i % NOTE_COLORS.length] }} />
               <div className="flex-1 grid grid-cols-1 sm:grid-cols-[14rem_1fr] gap-1">
-                <Input value={c.name} onChange={e => upd(i, { name: e.target.value })} maxLength={80} placeholder={`Coluna ${i + 1}`} aria-label={`Nome da coluna ${i + 1}`} />
-                <Input value={c.description} onChange={e => upd(i, { description: e.target.value })} maxLength={300} placeholder="Pergunta ou descrição (opcional)" aria-label={`Descrição da coluna ${i + 1}`} />
+                <Input value={c.name} onChange={e => upd(i, { name: e.target.value })} maxLength={80} placeholder={`${livre ? 'Área' : 'Coluna'} ${i + 1}`} aria-label={`Nome da ${nomeCol} ${i + 1}`} />
+                <Input value={c.description} onChange={e => upd(i, { description: e.target.value })} maxLength={300} placeholder="Pergunta ou descrição (opcional)" aria-label={`Descrição da ${nomeCol} ${i + 1}`} />
               </div>
-              <Btn variant="danger" disabled={columns.length === 1} onClick={() => setColumns(cs => cs.filter((_, j) => j !== i))} aria-label={`Remover coluna ${i + 1}`}>✕</Btn>
+              <Btn variant="danger" disabled={columns.length === 1} onClick={() => setColumns(cs => cs.filter((_, j) => j !== i))} aria-label={`Remover ${nomeCol} ${i + 1}`}>✕</Btn>
             </div>
           ))}
-          <Btn disabled={columns.length >= 10} onClick={() => setColumns(cs => [...cs, { name: '', description: '' }])}>+ Adicionar coluna</Btn>
+          <Btn disabled={columns.length >= 10} onClick={() => setColumns(cs => [...cs, { name: '', description: '' }])}>+ Adicionar {nomeCol}</Btn>
         </fieldset>
 
         <fieldset className="space-y-2">
@@ -270,6 +290,7 @@ const RetroBoardsView: React.FC<{ ctx: RetroCtx }> = ({ ctx }) => {
                 <span className={`text-[11px] px-1.5 py-0.5 rounded-full border ${b.status === 'aberta' ? 'text-ds-green border-ds-green/40' : 'text-ds-text border-ds-border'}`}>
                   {b.status === 'aberta' ? 'Aberta' : 'Encerrada'}
                 </span>
+                {b.settings?.layout === 'livre' && <span className="text-[11px] px-1.5 py-0.5 rounded-full border text-ds-text border-ds-border">Board livre</span>}
               </div>
               <p className="text-sm font-medium text-ds-light-text">{b.title}</p>
               <p className="text-xs text-ds-text">

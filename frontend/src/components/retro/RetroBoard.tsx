@@ -1,11 +1,14 @@
 // Retrô ao vivo: o quadro (cards, votos, comentários, grupos, cronômetro, imagens e GIFs). O participante usa na
 // página pública /retro/<token> (RetroBoardPage); o facilitador usa dentro da aba Retrô, com a barra de controles
 // (prop toolbar). Cards ocultos e anonimato já chegam resolvidos do servidor: a tela só mostra o que recebeu.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// Dois formatos: colunas (como o EasyRetro) ou board livre (como o Miro, CanvasBoard: as colunas viram áreas).
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { boardApi, boardCred, boardImg } from './retroApi.ts';
 import type { BoardApi, BoardCard, BoardError, BoardState, Gif } from './retroApi.ts';
 import { Btn, Input, NOTE_COLORS, NOTE_INK, Select, TextArea, fmtDate, useToast } from './retroUi.tsx';
 import { giphyMediaUrl } from '../../utils/retroParser.ts';
+import { CARD_W, areaDoCard, areasDoBoard, encaixar, vagaNaArea } from './retroCanvas.ts';
+import type { Pos } from './retroCanvas.ts';
 
 // ponytail: polling a cada 2 s com número de versão (resposta curta quando nada mudou). Se o atraso incomodar, o
 // caminho é SSE (o Nginx já repassa os cabeçalhos de Upgrade).
@@ -202,8 +205,8 @@ const chip = 'text-[11px] px-2 py-0.5 rounded-full border disabled:opacity-50 di
 
 const CardView: React.FC<{
   card: BoardCard; color: string; state: BoardState; api: BoardApi; run: Run; toast: Toast;
-  others: { id: number; label: string }[]; dragId: React.MutableRefObject<number | null>;
-}> = ({ card, color, state, api, run, toast, others, dragId }) => {
+  others: { id: number; label: string }[]; dragId: React.MutableRefObject<number | null>; livre?: boolean;
+}> = ({ card, color, state, api, run, toast, others, dragId, livre }) => {
   const [editing, setEditing] = useState<number | null>(null);
   const [showComments, setShowComments] = useState(false);
   const [comment, setComment] = useState('');
@@ -225,7 +228,7 @@ const CardView: React.FC<{
   const canVote = votingOpen && (card.myVote || state.me.votesLeft === null || state.me.votesLeft > 0);
 
   return (
-    <div draggable={editing === null}
+    <div draggable={!livre && editing === null}
       onDragStart={e => { dragId.current = card.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(card.id)); }}
       onDragEnd={() => { dragId.current = null; }}
       onDragOver={e => { if (dragId.current && dragId.current !== card.id) { e.preventDefault(); setOver(true); } }}
@@ -334,6 +337,219 @@ const CardView: React.FC<{
   );
 };
 
+// ---------------------------------------------------------------- board livre (estilo Miro)
+// Board grande com uma área por coluna (retroCanvas.ts), navegado com translate + scale. Arrastar o fundo navega,
+// arrastar o card move (todo mundo move, ao soltar grava posição e área), duplo clique num espaço vazio cria card ali.
+// ponytail: sem pinça de dois dedos no celular (lá o zoom é pelos botões) e sem ordem de sobreposição gravada: o card
+// sob o mouse/foco vem pra frente. Se fizer falta, o caminho é tratar 2 ponteiros e guardar um z por card.
+const ZOOM_MIN = 0.2;
+const ZOOM_MAX = 2;
+const INTERATIVO = 'button:not([data-alca]), a, input, textarea, select, [data-sem-gesto]';
+const SETAS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+const clamp = (n: number, a: number, b: number) => Math.min(Math.max(n, a), b);
+
+type Gesto = { id: number | null; inicio: Pos; origem: Pos; moveu: boolean };
+
+const CanvasBoard: React.FC<{
+  state: BoardState; api: BoardApi; run: Run; toast: Toast; refresh: () => Promise<void>;
+  others: { id: number; label: string }[]; dragId: React.MutableRefObject<number | null>;
+}> = ({ state, api, run, toast, refresh, others, dragId }) => {
+  const board = useMemo(() => areasDoBoard(state.columns.length), [state.columns.length]);
+  const vpRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ x: 0, y: 0, z: 1 });
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  // Posição local enquanto arrasta (ou move pelo teclado), até o servidor confirmar
+  const [local, setLocal] = useState<Record<number, Pos>>({});
+  const localRef = useRef(local);
+  localRef.current = local;
+  const [arrastando, setArrastando] = useState<number | null>(null);
+  const gesto = useRef<Gesto | null>(null);
+  const [novo, setNovo] = useState<{ col: number; pos: Pos; tela: Pos } | null>(null);
+  const novoRef = useRef<HTMLDivElement>(null);
+
+  // Onde cada card aparece: posição gravada; card sem posição vai pra próxima vaga da área dele
+  const posicoes = useMemo(() => {
+    const m = new Map<number, Pos>();
+    const conta: number[] = [];
+    for (const c of state.cards) {
+      const k = (conta[c.col] = (conta[c.col] ?? -1) + 1);
+      m.set(c.id, c.x != null && c.y != null ? { x: c.x, y: c.y } : vagaNaArea(board.areas[c.col] ?? board.areas[0], k));
+    }
+    return m;
+  }, [state.cards, board]);
+  const posDe = (id: number): Pos => localRef.current[id] ?? posicoes.get(id) ?? { x: 0, y: 0 };
+
+  const tamanho = () => vpRef.current?.getBoundingClientRect() ?? { width: 800, height: 600, left: 0, top: 0 };
+  const ajustar = useCallback(() => {
+    const { width, height } = tamanho();
+    const z = clamp(Math.min(width / board.w, height / board.h) * 0.96, ZOOM_MIN, ZOOM_MAX);
+    setView({ z, x: (width - board.w * z) / 2, y: (height - board.h * z) / 2 });
+  }, [board]);
+  useLayoutEffect(() => { ajustar(); }, [ajustar]);
+
+  // Zoom mantendo parado o ponto (cx, cy) da tela; sem ponto, o centro
+  const zoomEm = (fator: number, cx?: number, cy?: number) => setView(v => {
+    const r = tamanho();
+    const px = cx ?? r.width / 2;
+    const py = cy ?? r.height / 2;
+    const z = clamp(v.z * fator, ZOOM_MIN, ZOOM_MAX);
+    return { z, x: px - ((px - v.x) * z) / v.z, y: py - ((py - v.y) * z) / v.z };
+  });
+
+  // Roda: navega (Shift = de lado); Ctrl/⌘ + roda ou pinça do trackpad: zoom. Listener não passivo pra segurar a página.
+  useEffect(() => {
+    const el = vpRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if ((e.target as HTMLElement).closest('.overflow-y-auto, [data-sem-gesto]')) return; // lista de GIFs, card novo
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) zoomEm(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+      else setView(v => ({ ...v, x: v.x - (e.shiftKey ? e.deltaY : e.deltaX), y: v.y - (e.shiftKey ? 0 : e.deltaY) }));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { if (novo) novoRef.current?.querySelector('textarea')?.focus(); }, [novo]);
+
+  const salvar = (id: number) => {
+    const p = localRef.current[id];
+    if (!p) return;
+    run(() => api.move(id, p.x, p.y, areaDoCard(board, p))).then(() => setLocal(l => {
+      const { [id]: _, ...resto } = l; // eslint-disable-line @typescript-eslint/no-unused-vars
+      return resto;
+    }));
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const alvo = e.target as HTMLElement;
+    if (e.button !== 0 || gesto.current || alvo.closest(INTERATIVO)) return;
+    const cardEl = alvo.closest<HTMLElement>('[data-card]');
+    const id = cardEl ? Number(cardEl.dataset.card) : null;
+    gesto.current = { id, inicio: { x: e.clientX, y: e.clientY }, origem: id !== null ? posDe(id) : { x: viewRef.current.x, y: viewRef.current.y }, moveu: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const g = gesto.current;
+    if (!g) return;
+    const dx = e.clientX - g.inicio.x;
+    const dy = e.clientY - g.inicio.y;
+    if (!g.moveu && Math.hypot(dx, dy) < 4) return;
+    if (!g.moveu && g.id !== null) setArrastando(g.id);
+    g.moveu = true;
+    if (g.id === null) setView(v => ({ ...v, x: g.origem.x + dx, y: g.origem.y + dy }));
+    else {
+      const z = viewRef.current.z;
+      const id = g.id;
+      setLocal(l => ({ ...l, [id]: encaixar(board, { x: g.origem.x + dx / z, y: g.origem.y + dy / z }) }));
+    }
+  };
+  const onPointerUp = () => {
+    const g = gesto.current;
+    gesto.current = null;
+    setArrastando(null);
+    if (g?.moveu && g.id !== null) salvar(g.id);
+  };
+  const aTela = (e: { clientX: number; clientY: number }): Pos => { const r = tamanho(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const alvo = e.target as HTMLElement;
+    if (alvo.closest('[data-card]') || alvo.closest(INTERATIVO)) return;
+    const t = aTela(e);
+    const v = viewRef.current;
+    // O meio do topo do card fica no ponto clicado
+    const pos = encaixar(board, { x: (t.x - v.x) / v.z - CARD_W / 2, y: (t.y - v.y) / v.z - 16 });
+    setNovo({ col: areaDoCard(board, pos), pos, tela: t });
+  };
+  const novoNaArea = (i: number) => {
+    const a = board.areas[i];
+    const v = viewRef.current;
+    const pos = vagaNaArea(a, state.cards.filter(c => c.col === i).length);
+    setNovo({ col: i, pos, tela: { x: pos.x * v.z + v.x, y: pos.y * v.z + v.y } });
+  };
+  const moverPeloTeclado = (id: number, e: React.KeyboardEvent) => {
+    const d = SETAS[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const passo = e.shiftKey ? 100 : 20;
+    const p = posDe(id);
+    setLocal(l => ({ ...l, [id]: encaixar(board, { x: p.x + d[0] * passo, y: p.y + d[1] * passo }) }));
+  };
+
+  const { width: vw, height: vh } = tamanho();
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Zoom do board" className="flex items-center gap-1">
+          <Btn onClick={() => zoomEm(1 / 1.25)} aria-label="Diminuir zoom">−</Btn>
+          <Btn onClick={() => zoomEm(1 / viewRef.current.z)} title="Voltar para 100%" aria-label={`Zoom ${Math.round(view.z * 100)}%, voltar para 100%`}>{Math.round(view.z * 100)}%</Btn>
+          <Btn onClick={() => zoomEm(1.25)} aria-label="Aumentar zoom">+</Btn>
+          <Btn onClick={ajustar} title="Mostrar o board inteiro">Ajustar</Btn>
+        </div>
+        <p className="text-[11px] text-ds-text">
+          Arraste o fundo para navegar · Ctrl + roda para zoom · duplo clique num espaço vazio cria um card · arraste o card (ou foque ✥ e use as setas) para mover
+        </p>
+      </div>
+      <div ref={vpRef} role="region" aria-label="Board livre"
+        className="relative h-[72vh] min-h-96 overflow-hidden rounded-lg border border-ds-border bg-ds-navy select-none cursor-grab"
+        style={{ touchAction: 'none' }}
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick}>
+        <div data-board className="absolute left-0 top-0 origin-top-left"
+          style={{ width: board.w, height: board.h, transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})` }}>
+          {board.areas.map(a => {
+            const col = state.columns[a.i];
+            const color = NOTE_COLORS[a.i % NOTE_COLORS.length];
+            const lista = state.cards.filter(k => k.col === a.i);
+            return (
+              <section key={a.i} aria-labelledby={`board-area-${a.i}`} className="absolute rounded-2xl border-2"
+                style={{ left: a.x, top: a.y, width: a.w, height: a.h, background: `${color}1a`, borderColor: `${color}66` }}>
+                {/* Grande de propósito: precisa dar para ler com o board inteiro na tela (zoom ~40%) */}
+                <header className="flex items-start gap-4 px-6 pt-4">
+                  <div className="min-w-0 flex-1">
+                    <h3 id={`board-area-${a.i}`} className="text-4xl font-bold truncate" style={{ color }}>
+                      {col?.name} <span className="text-2xl font-normal text-ds-text">{lista.length}</span>
+                    </h3>
+                    {col?.description && <p className="text-xl text-ds-text truncate">{col.description}</p>}
+                  </div>
+                  <Btn onClick={() => novoNaArea(a.i)} aria-label={`Novo card em ${col?.name}`} className="!text-xl !px-4 !py-2">+ Card</Btn>
+                </header>
+                {lista.map(card => {
+                  const p = posDe(card.id);
+                  return (
+                    <div key={card.id} data-card={card.hidden ? undefined : card.id}
+                      className={`absolute ${arrastando === card.id ? 'z-30 cursor-grabbing opacity-90' : 'z-10 hover:z-20 focus-within:z-20'}`}
+                      style={{ left: p.x - a.x, top: p.y - a.y, width: CARD_W }}>
+                      {!card.hidden && (
+                        <button type="button" data-alca aria-label="Mover card: use as setas (Shift anda mais)"
+                          title="Arraste para mover, ou use as setas do teclado"
+                          onKeyDown={e => moverPeloTeclado(card.id, e)} onKeyUp={e => { if (SETAS[e.key]) salvar(card.id); }}
+                          className="absolute -top-2.5 -right-2.5 z-10 w-6 h-6 rounded-full text-xs leading-none bg-ds-dark-blue text-ds-light-text border border-ds-border cursor-grab focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-green">✥</button>
+                      )}
+                      <CardView card={card} color={color} state={state} api={api} run={run} toast={toast} others={others} dragId={dragId} livre />
+                    </div>
+                  );
+                })}
+              </section>
+            );
+          })}
+        </div>
+        {novo && (
+          <div ref={novoRef} data-sem-gesto role="dialog" aria-label={`Novo card em ${state.columns[novo.col]?.name}`}
+            className="absolute z-40 w-80 max-w-[calc(100%-1rem)] rounded-lg border border-ds-border bg-ds-dark-blue p-3 shadow-2xl cursor-auto select-text"
+            style={{ left: clamp(novo.tela.x, 8, Math.max(8, vw - 328)), top: clamp(novo.tela.y, 8, Math.max(8, vh - 230)) }}
+            onKeyDown={e => { if (e.key === 'Escape') setNovo(null); }}>
+            <p className="text-xs font-semibold text-ds-light-text mb-2">Novo card em {state.columns[novo.col]?.name}</p>
+            <Composer api={api} gifs={state.gifProvider} toast={toast} label={`Novo card em ${state.columns[novo.col]?.name}`} submitLabel="Adicionar"
+              onCancel={() => setNovo(null)}
+              onSubmit={async (t, im) => { await api.addCard(novo.col, t, im, novo.pos); setNovo(null); await refresh(); }} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 // ---------------------------------------------------------------- entrar (nome ou anônimo)
 type BoardInfo = Awaited<ReturnType<BoardApi['info']>>;
 const JoinForm: React.FC<{ api: BoardApi; token: string; onJoined: () => void; onGone: (msg: string) => void }> = ({ api, token, onJoined, onGone }) => {
@@ -426,6 +642,7 @@ export const RetroBoard: React.FC<{ token: string; toolbar?: (s: BoardState, ref
   if (!state) return <div className="flex justify-center py-20"><div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-ds-green" /></div>;
 
   const hiddenMode = state.settings.hideUntilReveal && !state.revealed;
+  const livre = state.settings.layout === 'livre';
   const label = (c: BoardCard) => `${state.columns[c.col]?.name || ''}: ${(c.items?.[0]?.text || '(imagem)').slice(0, 50)}`;
   const others = state.cards.filter(c => !c.hidden).map(c => ({ id: c.id, label: label(c) }));
   const pill = 'text-[11px] px-2 py-1 rounded-full border';
@@ -446,13 +663,14 @@ export const RetroBoard: React.FC<{ token: string; toolbar?: (s: BoardState, ref
             {state.settings.votingOpen ? `Votação aberta${state.me.votesLeft !== null ? ` · restam ${state.me.votesLeft}` : ''}` : 'Votação fechada'}
           </span>
           {state.settings.anonymous && <span className={`${pill} border-ds-border text-ds-text`}>Anônima</span>}
-          <Btn onClick={() => setByVotes(b => !b)} aria-pressed={byVotes}>{byVotes ? 'Ordem: mais votados' : 'Ordem: chegada'}</Btn>
+          {!livre && <Btn onClick={() => setByVotes(b => !b)} aria-pressed={byVotes}>{byVotes ? 'Ordem: mais votados' : 'Ordem: chegada'}</Btn>}
         </div>
       </header>
 
       {toolbar?.(state, refresh)}
 
       {/* Colunas dividem a largura da tela (mínimo 12rem cada; abaixo disso rola de lado). No celular, uma embaixo da outra. */}
+      {livre ? <CanvasBoard state={state} api={api} run={run} toast={toast} refresh={refresh} others={others} dragId={dragId} /> : (
       <div className="overflow-x-auto pb-4">
         <div className="grid gap-4 items-start grid-cols-1 sm:grid-cols-(--retro-cols)"
           style={{ '--retro-cols': `repeat(${state.columns.length}, minmax(12rem, 1fr))` } as React.CSSProperties}>
@@ -480,6 +698,7 @@ export const RetroBoard: React.FC<{ token: string; toolbar?: (s: BoardState, ref
         })}
         </div>
       </div>
+      )}
       {toastNode}
     </div>
   );

@@ -61,6 +61,8 @@ async function initRetroBoardSchema(sql) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`;
   await sql`CREATE INDEX IF NOT EXISTS idx_retro_board_card_board ON retro_board_card(board_id)`;
+  // Posição no board livre (estilo Miro); nula no quadro de colunas.
+  await sql`ALTER TABLE retro_board_card ADD COLUMN IF NOT EXISTS x INTEGER, ADD COLUMN IF NOT EXISTS y INTEGER`;
   await sql`
     CREATE TABLE IF NOT EXISTS retro_board_vote (
       card_id INTEGER NOT NULL REFERENCES retro_board_card(id) ON DELETE CASCADE,
@@ -122,7 +124,7 @@ function registerRetroBoard(app, { getSql, authenticateToken }) {
   async function loadData(board) {
     const sql = db();
     const [cards, votes, comments, participants, reactions] = await Promise.all([
-      sql`SELECT id, col, participant_id, text, images, parent_id, created_at FROM retro_board_card WHERE board_id = ${board.id} ORDER BY created_at, id`,
+      sql`SELECT id, col, x, y, participant_id, text, images, parent_id, created_at FROM retro_board_card WHERE board_id = ${board.id} ORDER BY created_at, id`,
       sql`SELECT v.card_id, v.participant_id FROM retro_board_vote v JOIN retro_board_card c ON c.id = v.card_id WHERE c.board_id = ${board.id}`,
       sql`SELECT m.id, m.card_id, m.participant_id, m.text, m.created_at FROM retro_board_comment m
           JOIN retro_board_card c ON c.id = m.card_id WHERE c.board_id = ${board.id} ORDER BY m.created_at, m.id`,
@@ -217,12 +219,13 @@ function registerRetroBoard(app, { getSql, authenticateToken }) {
     const col = parseInt(req.body?.col, 10);
     if (!Number.isInteger(col) || col < 0 || col >= board.columns.length) throw fail(400, 'Coluna inválida');
     const { text, images } = cardBody(req.body);
+    const pos = B.cleanPos(req.body) || { x: null, y: null }; // board livre manda onde o card nasce
     const sql = db();
     const [{ n }] = await sql`SELECT count(*)::int AS n FROM retro_board_card WHERE board_id = ${board.id} AND participant_id = ${me.id}`;
     if (n >= LIMITS.cardsPerPerson) throw fail(429, 'Você chegou ao limite de cards nesta retro');
     const [c] = await sql`
-      INSERT INTO retro_board_card (board_id, col, participant_id, text, images)
-      VALUES (${board.id}, ${col}, ${me.id}, ${text}, ${JSON.stringify(images)}::jsonb) RETURNING id`;
+      INSERT INTO retro_board_card (board_id, col, x, y, participant_id, text, images)
+      VALUES (${board.id}, ${col}, ${pos.x}, ${pos.y}, ${me.id}, ${text}, ${JSON.stringify(images)}::jsonb) RETURNING id`;
     await bump(board.id);
     res.status(201).json({ id: c.id });
   }));
@@ -241,6 +244,22 @@ function registerRetroBoard(app, { getSql, authenticateToken }) {
     if (card.participant_id !== me.id) throw fail(403, 'Só quem escreveu apaga o card');
     // Os agrupados nele voltam a ser cards soltos (parent_id ON DELETE SET NULL).
     await db()`DELETE FROM retro_board_card WHERE id = ${card.id}`;
+    await bump(board.id);
+    res.json({ ok: true });
+  }));
+
+  // Board livre: qualquer participante move qualquer card que vê (mover não revela autor). A posição fica na raiz do
+  // grupo; a área (col) vale pro grupo todo, como no agrupar.
+  pub.patch('/:token/cards/:id/position', wrap(async (req, res) => {
+    const { board, root } = await cardCtx(req);
+    if (board.settings.layout !== 'livre') throw fail(400, 'Este quadro é em colunas');
+    const pos = B.cleanPos(req.body);
+    if (!pos) throw fail(400, 'Posição inválida');
+    const col = parseInt(req.body?.col, 10);
+    if (!Number.isInteger(col) || col < 0 || col >= board.columns.length) throw fail(400, 'Área inválida');
+    const sql = db();
+    await sql`UPDATE retro_board_card SET x = ${pos.x}, y = ${pos.y}, col = ${col} WHERE id = ${root.id}`;
+    await sql`UPDATE retro_board_card SET col = ${col} WHERE parent_id = ${root.id}`;
     await bump(board.id);
     res.json({ ok: true });
   }));
@@ -326,7 +345,9 @@ function registerRetroBoard(app, { getSql, authenticateToken }) {
   pub.post('/:token/cards/:id/ungroup', wrap(async (req, res) => {
     const { board, card } = await cardCtx(req);
     if (!card.parent_id) throw fail(400, 'Este card não está agrupado');
-    await db()`UPDATE retro_board_card SET parent_id = NULL WHERE id = ${card.id}`;
+    // No board livre, o card separado aparece ao lado do grupo (no de colunas a posição é nula e continua nula).
+    await db()`UPDATE retro_board_card c SET parent_id = NULL, x = r.x + 240, y = r.y
+      FROM retro_board_card r WHERE r.id = ${card.parent_id} AND c.id = ${card.id}`;
     await bump(board.id);
     res.json({ ok: true });
   }));

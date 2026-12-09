@@ -103,7 +103,8 @@ export const retroApi = {
 
 // ---------------------------------------------------------------- Retrô ao vivo: quadro (participante, sem login)
 export interface BoardColumn { name: string; description: string }
-export interface BoardSettings { anonymous: boolean; hideUntilReveal: boolean; votesPerPerson: number; votingOpen: boolean }
+// layout: 'livre' = board estilo Miro (colunas viram áreas); quadro sem o campo é de colunas
+export interface BoardSettings { layout?: 'colunas' | 'livre'; anonymous: boolean; hideUntilReveal: boolean; votesPerPerson: number; votingOpen: boolean }
 export interface BoardTemplate { id: string; name: string; columns: BoardColumn[]; group?: string; description?: string; source?: string }
 export interface BoardSummary {
   id: string; teamKey: string; title: string; date: string | null; token: string; status: 'aberta' | 'encerrada'; retroId: string | null;
@@ -114,7 +115,7 @@ export interface BoardItem { id: number; text: string; images: string[]; author:
 export interface BoardComment { id: number; text: string; author: string | null; mine: boolean }
 export interface BoardReaction { emoji: string; count: number; mine: boolean; who?: string[] } // who: só em quadro com nomes
 export interface BoardCard {
-  id: number; col: number; hidden: boolean; items?: BoardItem[]; votes?: number; myVote?: boolean; comments?: BoardComment[];
+  id: number; col: number; x?: number | null; y?: number | null; hidden: boolean; items?: BoardItem[]; votes?: number; myVote?: boolean; comments?: BoardComment[];
   reactions?: BoardReaction[];
 }
 export interface BoardState {
@@ -159,7 +160,8 @@ export function boardApi(token: string) {
     info: () => call<{ title: string; teamLabel: string; date: string | null; anonymous: boolean }>('GET', ''),
     join: (name: string) => call<{ participant: string; name: string }>('POST', '/join', { name }),
     state: (v: number) => call<BoardState>('GET', `/state?v=${v}`),
-    addCard: (col: number, text: string, images: string[]) => call<{ id: number }>('POST', '/cards', { col, text, images }),
+    addCard: (col: number, text: string, images: string[], pos?: { x: number; y: number }) => call<{ id: number }>('POST', '/cards', { col, text, images, ...pos }),
+    move: (id: number, x: number, y: number, col: number) => call('PATCH', `/cards/${id}/position`, { x, y, col }), // board livre
     editCard: (id: number, text: string, images: string[]) => call('PATCH', `/cards/${id}`, { text, images }),
     deleteCard: (id: number) => call('DELETE', `/cards/${id}`),
     vote: (id: number) => call('POST', `/cards/${id}/vote`),
