@@ -25,6 +25,13 @@ interface MemberConfig {
   admissionDate?: string;
   yearsAtCompany: number | null;
   avatarUrl?: string;
+  po?: string;
+  coordenador?: string;
+}
+
+// P.O. do time e coordenador da torre de cada pessoa, no momento (texto livre; vazio = não definido)
+interface LiderancaConfigMap {
+  [name: string]: { po?: string; coordenador?: string };
 }
 
 interface SeniorityConfigMap {
@@ -153,6 +160,8 @@ const ROLE_SETTINGS_KEY = 'role_config';
 const ACTIVE_SETTINGS_KEY = 'active_config';
 const ADMISSION_SETTINGS_KEY = 'admission_config';
 const AVATAR_SETTINGS_KEY = 'avatar_config';
+const LIDERANCA_SETTINGS_KEY = 'lideranca_config';
+const NAO_DEFINIDO = '__none__';
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 const loadLocalConfig = (): SeniorityConfigMap => {
@@ -235,7 +244,8 @@ interface ConfigModalProps {
   roleConfig: RoleConfigMap;
   admissionConfig: AdmissionConfigMap;
   avatarConfig: AvatarConfigMap;
-  onSave: (cfg: SeniorityConfigMap, roleCfg: RoleConfigMap, admissionCfg: AdmissionConfigMap, avatarCfg: AvatarConfigMap) => void;
+  liderancaConfig: LiderancaConfigMap;
+  onSave: (cfg: SeniorityConfigMap, roleCfg: RoleConfigMap, admissionCfg: AdmissionConfigMap, avatarCfg: AvatarConfigMap, liderancaCfg: LiderancaConfigMap) => void;
   onClose: () => void;
   token?: string;
   apiUrl?: string;
@@ -248,12 +258,21 @@ const ROLE_COLORS: Record<Role, string> = {
   'Outros': '#a0aec0',
 };
 
-const ConfigModal: React.FC<ConfigModalProps> = ({ members, config, roleConfig, admissionConfig, avatarConfig, onSave, onClose, token, apiUrl }) => {
+const ConfigModal: React.FC<ConfigModalProps> = ({ members, config, roleConfig, admissionConfig, avatarConfig, liderancaConfig, onSave, onClose, token, apiUrl }) => {
   const [local, setLocal] = useState<SeniorityConfigMap>({ ...config });
   const [localRole, setLocalRole] = useState<RoleConfigMap>({ ...roleConfig });
   const [localAdmission, setLocalAdmission] = useState<AdmissionConfigMap>({ ...admissionConfig });
   const [localAvatar, setLocalAvatar] = useState<AvatarConfigMap>({ ...avatarConfig });
+  const [localLideranca, setLocalLideranca] = useState<LiderancaConfigMap>({ ...liderancaConfig });
   const [importingAvatars, setImportingAvatars] = useState(false);
+  // Sugestões dos campos P.O./Coordenador: as pessoas da lista + nomes já usados (dá pra digitar outro nome)
+  const sugestoesLideranca = useMemo(() => [...new Set([
+    ...members,
+    ...Object.values(localLideranca).flatMap(l => [l.po, l.coordenador]).filter((n): n is string => !!n),
+  ])].sort((a, b) => a.localeCompare(b, 'pt-BR')), [members, localLideranca]);
+  const handleLiderancaChange = (name: string, campo: 'po' | 'coordenador', value: string) => {
+    setLocalLideranca(prev => ({ ...prev, [name]: { ...prev[name], [campo]: value } }));
+  };
 
   // Função para importar avatars do Azure DevOps
   const handleImportAzureAvatars = async () => {
@@ -324,7 +343,16 @@ const ConfigModal: React.FC<ConfigModalProps> = ({ members, config, roleConfig, 
     setLocalAvatar(prev => ({ ...prev, [name]: value }));
   };
 
-  const handleSave = () => { onSave(local, localRole, localAdmission, localAvatar); onClose(); };
+  const handleSave = () => {
+    // Guarda sem espaços nas pontas e sem entradas vazias (vazio = não definido)
+    const lideranca: LiderancaConfigMap = {};
+    for (const [name, l] of Object.entries(localLideranca)) {
+      const po = l.po?.trim(), coordenador = l.coordenador?.trim();
+      if (po || coordenador) lideranca[name] = { ...(po && { po }), ...(coordenador && { coordenador }) };
+    }
+    onSave(local, localRole, localAdmission, localAvatar, lideranca);
+    onClose();
+  };
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50" onClick={onClose}>
@@ -335,12 +363,15 @@ const ConfigModal: React.FC<ConfigModalProps> = ({ members, config, roleConfig, 
         <div className="flex items-center justify-between p-5 border-b border-ds-border">
           <div>
             <h2 className="text-white font-bold text-lg">⚙️ Classificar Equipe</h2>
-            <p className="text-ds-text text-xs mt-0.5">Defina senioridade e cargo de cada membro</p>
+            <p className="text-ds-text text-xs mt-0.5">Defina senioridade, cargo, P.O. e coordenador de cada membro</p>
           </div>
           <button onClick={onClose} className="text-ds-text hover:text-white text-2xl leading-none">×</button>
         </div>
 
         <div className="overflow-y-auto flex-1 p-4">
+          <datalist id="tc-lideranca-nomes">
+            {sugestoesLideranca.map(n => <option key={n} value={n} />)}
+          </datalist>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {members.map(name => {
               const current = local[name] ?? 'Pleno';
@@ -413,6 +444,28 @@ const ConfigModal: React.FC<ConfigModalProps> = ({ members, config, roleConfig, 
                           {formatYearsAtCompany(yearsAtCompany)}
                         </span>
                       )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 mt-1">
+                      <div>
+                        <label htmlFor={`po-${name}`} className="text-ds-text text-[10px]">🧭 P.O. do time</label>
+                        <input
+                          id={`po-${name}`}
+                          list="tc-lideranca-nomes"
+                          value={localLideranca[name]?.po ?? ''}
+                          onChange={e => handleLiderancaChange(name, 'po', e.target.value)}
+                          className="w-full bg-ds-navy border border-ds-border text-ds-light-text text-xs rounded-md px-2 py-1"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`coord-${name}`} className="text-ds-text text-[10px]">🏛️ Coordenador da torre</label>
+                        <input
+                          id={`coord-${name}`}
+                          list="tc-lideranca-nomes"
+                          value={localLideranca[name]?.coordenador ?? ''}
+                          onChange={e => handleLiderancaChange(name, 'coordenador', e.target.value)}
+                          className="w-full bg-ds-navy border border-ds-border text-ds-light-text text-xs rounded-md px-2 py-1"
+                        />
+                      </div>
                     </div>
                     <div className="mt-1">
                       <label htmlFor={`avatar-${name}`} className="text-ds-text text-[10px]">📷 URL da Foto</label>
@@ -493,6 +546,8 @@ interface ProfileModalData {
   yearsAtCompany: number | null;
   role: Role;
   seniority: Seniority;
+  po?: string;
+  coordenador?: string;
 }
 
 const ProfileModal: React.FC<{ data: ProfileModalData | null; onClose: () => void }> = ({ data, onClose }) => {
@@ -545,6 +600,13 @@ const ProfileModal: React.FC<{ data: ProfileModalData | null; onClose: () => voi
             {data.seniority}
           </span>
         </div>
+
+        {(data.po || data.coordenador) && (
+          <div className="text-sm text-ds-text mb-3 space-y-0.5">
+            {data.po && <p>🧭 P.O. do time: <span className="text-white font-medium">{data.po}</span></p>}
+            {data.coordenador && <p>🏛️ Coordenador da torre: <span className="text-white font-medium">{data.coordenador}</span></p>}
+          </div>
+        )}
 
         {/* Tempo de empresa */}
         {data.yearsAtCompany !== null && (
@@ -649,6 +711,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
   const [activeConfig, setActiveConfig] = useState<ActiveConfigMap>(loadActiveConfig);
   const [admissionConfig, setAdmissionConfig] = useState<AdmissionConfigMap>(loadAdmissionConfig);
   const [avatarConfig, setAvatarConfig] = useState<AvatarConfigMap>(loadAvatarConfig);
+  const [liderancaConfig, setLiderancaConfig] = useState<LiderancaConfigMap>({});
   const [configMeta, setConfigMeta] = useState<{ updatedBy?: string; updatedAt?: string } | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
   const [configSaving, setConfigSaving] = useState(false);
@@ -657,6 +720,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
   const [selectedSeniority, setSelectedSeniority] = useState<string>('__all__');
   const [selectedRole, setSelectedRole] = useState<string>('__all__');
   const [selectedYearsRange, setSelectedYearsRange] = useState<string>('__all__');
+  const [selectedPo, setSelectedPo] = useState<string>('__all__');
+  const [selectedCoord, setSelectedCoord] = useState<string>('__all__');
   const [showOnlyActive, setShowOnlyActive] = useState<boolean>(false);
   const [historyMonths, setHistoryMonths] = useState<number>(6);
   const [customStart, setCustomStart] = useState<string>(
@@ -677,13 +742,18 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
     const fetchConfig = async () => {
       try {
         const headers = { 'Authorization': `Bearer ${token}` };
-        const [senRes, roleRes, activeRes, admissionRes, avatarRes] = await Promise.all([
+        const [senRes, roleRes, activeRes, admissionRes, avatarRes, liderancaRes] = await Promise.all([
           fetch(`${API_URL}/api/settings/${SETTINGS_KEY}`, { headers }),
           fetch(`${API_URL}/api/settings/${ROLE_SETTINGS_KEY}`, { headers }),
           fetch(`${API_URL}/api/settings/${ACTIVE_SETTINGS_KEY}`, { headers }),
           fetch(`${API_URL}/api/settings/${ADMISSION_SETTINGS_KEY}`, { headers }),
           fetch(`${API_URL}/api/settings/${AVATAR_SETTINGS_KEY}`, { headers }),
+          fetch(`${API_URL}/api/settings/${LIDERANCA_SETTINGS_KEY}`, { headers }),
         ]);
+        if (liderancaRes.ok) {
+          const d = await liderancaRes.json();
+          if (d.value) setLiderancaConfig(d.value);
+        }
         if (senRes.ok) {
           const d = await senRes.json();
           if (d.value) {
@@ -737,7 +807,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
   );
 
   // ── salvar config (admin: banco + localStorage; outro: apenas localStorage)
-  const handleSaveConfig = useCallback(async (cfg: SeniorityConfigMap, roleCfg: RoleConfigMap, admissionCfg: AdmissionConfigMap, avatarCfg: AvatarConfigMap) => {
+  const handleSaveConfig = useCallback(async (cfg: SeniorityConfigMap, roleCfg: RoleConfigMap, admissionCfg: AdmissionConfigMap, avatarCfg: AvatarConfigMap, liderancaCfg: LiderancaConfigMap) => {
+    setLiderancaConfig(liderancaCfg);
     setSeniorityConfig(cfg);
     saveLocalConfig(cfg);
     setRoleConfig(roleCfg);
@@ -762,6 +833,9 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
         }),
         fetch(`${API_URL}/api/settings/${AVATAR_SETTINGS_KEY}`, {
           method: 'PUT', headers, body: JSON.stringify({ value: avatarCfg }),
+        }),
+        fetch(`${API_URL}/api/settings/${LIDERANCA_SETTINGS_KEY}`, {
+          method: 'PUT', headers, body: JSON.stringify({ value: liderancaCfg }),
         }),
       ]);
       if (senRes.ok) {
@@ -818,15 +892,23 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
         admissionDate,
         yearsAtCompany: calcYearsAtCompany(admissionDate),
         avatarUrl,
+        po: liderancaConfig[name]?.po,
+        coordenador: liderancaConfig[name]?.coordenador,
       };
     });
-  }, [allMembers, seniorityConfig, roleConfig, activeConfig, admissionConfig, avatarConfig]);
+  }, [allMembers, seniorityConfig, roleConfig, activeConfig, admissionConfig, avatarConfig, liderancaConfig]);
+
+  // ── opções dos filtros P.O. / Coordenador: nomes preenchidos
+  const poOptions = useMemo(() => [...new Set(memberConfigs.map(m => m.po).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'pt-BR')), [memberConfigs]);
+  const coordOptions = useMemo(() => [...new Set(memberConfigs.map(m => m.coordenador).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'pt-BR')), [memberConfigs]);
 
   // ── membros filtrados por senioridade, cargo, status e anos de empresa
   const filteredMembers = useMemo(() => {
     let result = memberConfigs;
     if (selectedSeniority !== '__all__') result = result.filter(m => m.seniority === selectedSeniority);
     if (selectedRole !== '__all__') result = result.filter(m => m.role === selectedRole);
+    if (selectedPo !== '__all__') result = result.filter(m => (m.po || NAO_DEFINIDO) === selectedPo);
+    if (selectedCoord !== '__all__') result = result.filter(m => (m.coordenador || NAO_DEFINIDO) === selectedCoord);
     if (selectedYearsRange !== '__all__') {
       const range = YEARS_RANGES.find(r => r.label === selectedYearsRange);
       if (range) {
@@ -837,7 +919,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
       }
     }
     return result;
-  }, [memberConfigs, selectedSeniority, selectedRole, selectedYearsRange]);
+  }, [memberConfigs, selectedSeniority, selectedRole, selectedPo, selectedCoord, selectedYearsRange]);
 
   // ── apenas membros ativos (usados em gráficos e métricas agregadas)
   // sempre exclui inativos dos cálculos; o filtro "Somente Ativos" restringe
@@ -930,6 +1012,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
         { header: 'Nome', key: 'name', width: 26, value: m => m.name },
         { header: 'Senioridade', key: 'seniority', width: 16, value: m => m.seniority },
         { header: 'Cargo', key: 'role', width: 12, value: m => m.role },
+        { header: 'P.O. do time', key: 'po', width: 26, value: m => m.po ?? '' },
+        { header: 'Coordenador da torre', key: 'coordenador', width: 26, value: m => m.coordenador ?? '' },
         { header: 'Ativo', key: 'active', width: 10, value: m => m.active ? 'Sim' : 'Não' },
         { header: 'Tempo de DS (anos)', key: 'years', width: 16, value: m => m.yearsAtCompany ?? '' },
         { header: 'Entregues', key: 'delivered', width: 12, value: m => personMetrics[m.name]?.delivered ?? 0 },
@@ -1187,6 +1271,38 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
         </div>
 
         <div>
+          <label htmlFor="tc-po" className="block text-ds-text text-xs mb-1">P.O.</label>
+          <select
+            id="tc-po"
+            value={selectedPo}
+            onChange={e => setSelectedPo(e.target.value)}
+            className="bg-ds-dark-blue border border-ds-border text-ds-light-text text-sm rounded-md p-2"
+          >
+            <option value="__all__">Todos</option>
+            <option value={NAO_DEFINIDO}>Não definido</option>
+            {poOptions.map(n => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="tc-coord" className="block text-ds-text text-xs mb-1">Coordenador</label>
+          <select
+            id="tc-coord"
+            value={selectedCoord}
+            onChange={e => setSelectedCoord(e.target.value)}
+            className="bg-ds-dark-blue border border-ds-border text-ds-light-text text-sm rounded-md p-2"
+          >
+            <option value="__all__">Todos</option>
+            <option value={NAO_DEFINIDO}>Não definido</option>
+            {coordOptions.map(n => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
           <label htmlFor="tc-years" className="block text-ds-text text-xs mb-1">Tempo de DS</label>
           <select
             id="tc-years"
@@ -1304,6 +1420,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
             setSelectedTeam('__all__');
             setSelectedSeniority('__all__');
             setSelectedRole('__all__');
+            setSelectedPo('__all__');
+            setSelectedCoord('__all__');
             setSelectedYearsRange('__all__');
             setShowOnlyActive(false);
             setHistoryMonths(6);
@@ -1690,6 +1808,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                               yearsAtCompany: mc.yearsAtCompany,
                               role: mc.role,
                               seniority: mc.seniority,
+                              po: mc.po,
+                              coordenador: mc.coordenador,
                             });
                           }}
                           className="shrink-0 hover:scale-110 transition-transform cursor-pointer"
@@ -1741,6 +1861,16 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                           {mc.yearsAtCompany !== null && (
                             <p className="text-[10px] text-ds-green mt-1 font-medium">
                               🏢 {formatYearsAtCompany(mc.yearsAtCompany)}
+                            </p>
+                          )}
+                          {mc.po && (
+                            <p className="text-[10px] text-ds-text mt-0.5 truncate" title={`P.O. do time: ${mc.po}`}>
+                              🧭 P.O.: <span className="text-ds-light-text">{mc.po}</span>
+                            </p>
+                          )}
+                          {mc.coordenador && (
+                            <p className="text-[10px] text-ds-text mt-0.5 truncate" title={`Coordenador da torre: ${mc.coordenador}`}>
+                              🏛️ Coord.: <span className="text-ds-light-text">{mc.coordenador}</span>
                             </p>
                           )}
                         </div>
@@ -1843,6 +1973,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
           roleConfig={roleConfig}
           admissionConfig={admissionConfig}
           avatarConfig={avatarConfig}
+          liderancaConfig={liderancaConfig}
           onSave={handleSaveConfig}
           onClose={() => setShowConfig(false)}
           token={token}
