@@ -17,6 +17,7 @@ const { syncStateHistoryForBatch } = require('./services/stateHistory');
 const { syncPrFiles } = require('./services/prFiles');
 const { syncPrVoteEvents } = require('./services/prVoteEvents');
 const { syncCodeReviewLevelDates } = require('./services/codeReviewLevelDates');
+const { syncImpedimentoDesde } = require('./services/impedimentoDesde');
 const { calcularDiasUteis } = require('./services/businessDays');
 const { sendTeamsMessage } = require('./services/teams');
 const { getDailyReviewRanking } = require('./services/reviewRanking');
@@ -345,6 +346,10 @@ const initDatabase = async () => {
     await sql`ALTER TABLE work_items ADD COLUMN IF NOT EXISTS code_review_level1_set_at TIMESTAMPTZ`;
     await sql`ALTER TABLE work_items ADD COLUMN IF NOT EXISTS code_review_level2_set_at TIMESTAMPTZ`;
     console.log('✅ code_review_level*_set_at columns ready');
+
+    // Desde quando o item está impedido (histórico de revisões, ver services/impedimentoDesde.js). NULL =
+    // não impedido ou ainda não sincronizado; a sync zera quando o item sai do impedimento.
+    await sql`ALTER TABLE work_items ADD COLUMN IF NOT EXISTS impedimento_desde TIMESTAMPTZ`;
 
     // Create commits if not exists
     await sql`
@@ -947,6 +952,7 @@ async function syncData() {
             falha_do_processo = EXCLUDED.falha_do_processo,
             impedimento = EXCLUDED.impedimento,
             bloqueio    = EXCLUDED.bloqueio,
+            impedimento_desde = CASE WHEN EXCLUDED.impedimento OR UPPER(COALESCE(EXCLUDED.tags, '')) LIKE '%IMPEDIMENTO%' THEN work_items.impedimento_desde END,
             categoria = EXCLUDED.categoria,
             linked_pr_ids = EXCLUDED.linked_pr_ids,
             linked_pr_votes = EXCLUDED.linked_pr_votes,
@@ -990,6 +996,24 @@ async function syncData() {
         if (pendentesNivel.length > 0) console.log(`   ✅ Datas de Nível 1/2 sincronizadas: ${pendentesNivel.length} tarefas`);
       } catch (error) {
         console.error('⚠️ Não foi possível sincronizar as datas de Nível 1/2:', error.message);
+      }
+
+      // Desde quando cada item impedido está impedido (services/impedimentoDesde.js) — só quem ainda não tem a data.
+      try {
+        const pendentesImpedimento = await sql`
+          SELECT work_item_id FROM work_items
+          WHERE impedimento_desde IS NULL AND (impedimento = true OR UPPER(COALESCE(tags, '')) LIKE '%IMPEDIMENTO%')
+        `;
+        for (const { work_item_id } of pendentesImpedimento) {
+          try {
+            await syncImpedimentoDesde(pool, AZURE_CONFIG, work_item_id);
+          } catch (impErr) {
+            console.log(`   ⚠️ Impedido desde, item ${work_item_id}: ${impErr.response?.status || ''} ${impErr.message}`);
+          }
+        }
+        if (pendentesImpedimento.length > 0) console.log(`   ✅ "Impedido desde" sincronizado: ${pendentesImpedimento.length} itens`);
+      } catch (error) {
+        console.error('⚠️ Não foi possível sincronizar o "impedido desde":', error.message);
       }
 
       // Alertas imediatos: detecta tarefas que acabaram de entrar em estado de code review
@@ -1949,6 +1973,7 @@ app.get('/api/items', authenticateToken, async (req, res) => {
         identificacao: row.identificacao,
         falhaDoProcesso: row.falha_do_processo,
         impedimento: row.impedimento || false,
+        impedimentoDesde: row.impedimento_desde || null,
         bloqueio: row.bloqueio || false,
         timeInStatusDays: row.time_in_status_days || undefined
       };
@@ -2053,6 +2078,7 @@ app.get('/api/items/period/:days', authenticateToken, async (req, res) => {
       identificacao: row.identificacao,
       falhaDoProcesso: row.falha_do_processo,
       impedimento: row.impedimento || false,
+      impedimentoDesde: row.impedimento_desde || null,
       bloqueio: row.bloqueio || false,
       timeInStatusDays: row.time_in_status_days || undefined
       };
@@ -2339,6 +2365,7 @@ app.post('/api/sync-work-item/:id', authenticateToken, async (req, res) => {
         falha_do_processo = EXCLUDED.falha_do_processo,
         impedimento = EXCLUDED.impedimento,
         bloqueio = EXCLUDED.bloqueio,
+        impedimento_desde = CASE WHEN EXCLUDED.impedimento OR UPPER(COALESCE(EXCLUDED.tags, '')) LIKE '%IMPEDIMENTO%' THEN work_items.impedimento_desde END,
         categoria = EXCLUDED.categoria,
         linked_pr_ids = EXCLUDED.linked_pr_ids,
         linked_pr_votes = EXCLUDED.linked_pr_votes,
@@ -4228,7 +4255,7 @@ async function runAdminOverviewDigest(overrideRecipients) {
   const [impedimentRows, newImpedimentRows, externalBlockRows, reviewedPrRows, devNameRows, resolvedImpedimentRows, devTeamMap, prThroughputRows] = await Promise.all([
     sql`
       SELECT work_item_id, title, team, assigned_to,
-        GREATEST(0, EXTRACT(DAY FROM NOW() - COALESCE(changed_date, created_date)::timestamp))::int AS days_stopped,
+        GREATEST(0, EXTRACT(DAY FROM NOW() - COALESCE(impedimento_desde, COALESCE(changed_date, created_date)::timestamptz)))::int AS days_stopped,
         COUNT(*) OVER() AS total_count
       FROM work_items
       WHERE tags IS NOT NULL AND UPPER(tags) LIKE '%IMPEDIMENTO%'
@@ -4297,7 +4324,7 @@ async function runAdminOverviewDigest(overrideRecipients) {
 
   const insight = await generateWeeklyInsight({
     impedimentos_total: totalImpediments,
-    impedimentos_mais_antigos: impediments.slice(0, 5).map(i => ({ titulo: i.title, time: i.team, dias_parado: i.days_stopped })),
+    impedimentos_mais_antigos: impediments.slice(0, 5).map(i => ({ titulo: i.title, time: i.team, dias_impedido: i.days_stopped })),
     impedimentos_novos_semana: newImpediments.map(i => ({ titulo: i.title, time: i.team, dias_parado: i.days_stopped })),
     tarefas_bloqueio_externo: externalBlocks.map(i => ({ titulo: i.title, time: i.team })),
     impedimentos_bloqueios_resolvidos_semana: resolvedImpediments.map(i => ({ titulo: i.title, time: i.team, tipo: i.kind })),

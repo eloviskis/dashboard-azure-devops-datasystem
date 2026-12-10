@@ -179,7 +179,7 @@ function adminOverviewDigestEmail({ impediments, totalImpediments, newImpediment
     : '<li style="color:#6b7280;">Sem impedimentos abertos nesta semana.</li>';
 
   const impedimentosRows = impediments.length
-    ? impediments.map(i => formatWorkItemRow(i, `parado há ${i.days_stopped}d`)).join('')
+    ? impediments.map(i => formatWorkItemRow(i, `impedido há ${i.days_stopped}d`)).join('')
     : '<li style="color:#6b7280;">Nenhum impedimento em aberto.</li>';
 
   const externalBlockRows = externalBlocks.length

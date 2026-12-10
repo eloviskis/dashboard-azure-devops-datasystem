@@ -50,10 +50,16 @@ function findLevelSetDates(revisions, currentLevel1, currentLevel2) {
   return { level1SetAt, level2SetAt };
 }
 
+// Todas as revisões, de 200 em 200 (a API pagina; sem isso, item muito editado voltava só com as primeiras).
+// Também usada por services/impedimentoDesde.js.
 async function fetchRevisions({ organization, project, pat }, workItemId) {
-  const url = `https://dev.azure.com/${organization}/${project}/_apis/wit/workitems/${workItemId}/revisions?api-version=7.0`;
-  const res = await axios.get(url, { headers: getAuthHeader(pat) });
-  return res.data.value || [];
+  const all = [];
+  for (let skip = 0; ; skip += 200) {
+    const url = `https://dev.azure.com/${organization}/${project}/_apis/wit/workitems/${workItemId}/revisions?$top=200&$skip=${skip}&api-version=7.0`;
+    const page = (await axios.get(url, { headers: getAuthHeader(pat) })).data.value || [];
+    all.push(...page);
+    if (page.length < 200) return all;
+  }
 }
 
 // Busca e grava as datas de uma tarefa. Sem valor encontrado no histórico (campo mudou antes do que a API

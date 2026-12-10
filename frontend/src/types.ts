@@ -73,6 +73,7 @@ export interface WorkItem {
   identificacao?: string | null;    // Custom.7ac99842... - Quem identificou (Cliente, Interno, etc)
   falhaDoProcesso?: string | null;  // Custom.Falhadoprocesso - Por que o problema ocorreu
   impedimento?: boolean | null;     // Custom.Impedimento - item com impedimento ativo
+  impedimentoDesde?: string | null; // desde quando está impedido (histórico do Azure DevOps; backend/services/impedimentoDesde.js)
   bloqueio?: boolean | null;        // Custom.Bloqueio - bloqueio externo ao time
   // Campos de estimativa de tempo (Tasks)
   originalEstimate?: number | null; // Estimativa original em horas

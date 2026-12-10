@@ -109,9 +109,16 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
                             <span className="text-ds-text">📊 Status: </span>
                             <span className="text-yellow-400 font-medium">{item.state}</span>
                           </div>
+                          {item.impedimentoDesde && (
+                            <div>
+                              <span className="text-ds-text">🚧 Impedido há: </span>
+                              <span className="text-red-400 font-bold">{calculateDaysStopped(item.impedimentoDesde)} dias</span>
+                              <span className="text-ds-text"> (desde {new Date(item.impedimentoDesde).toLocaleDateString('pt-BR')})</span>
+                            </div>
+                          )}
                           <div>
-                            <span className="text-ds-text">⏱️ Parado há: </span>
-                            <span className="text-red-400 font-bold">{daysStopped} dias</span>
+                            <span className="text-ds-text">⏱️ Sem atualização há: </span>
+                            <span className={item.impedimentoDesde ? 'text-white' : 'text-red-400 font-bold'}>{daysStopped} dias</span>
                           </div>
                           <div>
                             <span className="text-ds-text">📅 Última atualização: </span>
@@ -183,10 +190,16 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
       if (!item.tags) return false;
       const tagsStr = Array.isArray(item.tags) ? item.tags.join(';') : item.tags;
       return tagsStr.toUpperCase().includes('IMPEDIMENTO');
-    }).map(item => ({
-      ...item,
-      daysStopped: calculateDaysStopped((item.changedDate || item.createdDate || '').toString())
-    }));
+    }).map(item => {
+      // daysStopped = dias impedido: desde a data em que entrou no impedimento (histórico do Azure DevOps, ver
+      // backend/services/impedimentoDesde.js). Sem a data ainda (antes da 1ª sync), cai na última atualização.
+      const ultimaAtualizacao = (item.changedDate || item.createdDate || '').toString();
+      return {
+        ...item,
+        daysStopped: calculateDaysStopped(item.impedimentoDesde || ultimaAtualizacao),
+        daysNoUpdate: calculateDaysStopped(ultimaAtualizacao),
+      };
+    });
   }, [data]);
 
   // Agrupa por time
@@ -340,8 +353,8 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
           <div className="text-4xl font-bold">{impedimentos.length}</div>
           <div className="text-xs opacity-75 mt-2">Itens bloqueados</div>
         </div>
-        <div className="bg-linear-to-br from-orange-600 to-orange-800 text-white p-6 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all" onClick={() => setModalData({ title: 'Itens usados no Tempo Médio Parado', items: impedimentos, color: '#EA580C' })}>
-          <div className="text-sm opacity-90 mb-2">⏱️ Tempo Médio Parado</div>
+        <div className="bg-linear-to-br from-orange-600 to-orange-800 text-white p-6 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all" onClick={() => setModalData({ title: 'Itens usados no Tempo Médio Impedido', items: impedimentos, color: '#EA580C' })}>
+          <div className="text-sm opacity-90 mb-2">⏱️ Tempo Médio Impedido</div>
           <div className="text-4xl font-bold">
             {impedimentos.length > 0
               ? (impedimentos.reduce((sum, i) => sum + i.daysStopped, 0) / impedimentos.length).toFixed(1)
@@ -360,7 +373,7 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
           <div className="text-4xl font-bold">
             {top10MaisAntigos.length > 0 ? top10MaisAntigos[0].daysStopped : 0}
           </div>
-          <div className="text-xs opacity-75 mt-2">dias parado</div>
+          <div className="text-xs opacity-75 mt-2">dias impedido</div>
         </div>
       </div>
 
@@ -436,7 +449,7 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
                     contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155' }}
                     labelStyle={{ color: '#fff' }}
                     formatter={(value: number, name: string, props: any) => [
-                      `${value} impedimentos (média: ${props.payload.avgDaysStopped.toFixed(1)} dias parados)`,
+                      `${value} impedimentos (média: ${props.payload.avgDaysStopped.toFixed(1)} dias impedidos)`,
                       'Clique para detalhes'
                     ]}
                   />
@@ -485,8 +498,8 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
 
           {/* Impedimentos por Tempo Parado */}
           <div className="bg-ds-navy p-6 rounded-lg border border-ds-border">
-            <h3 className="text-xl font-bold text-white mb-4">⏱️ Distribuição por Tempo Parado</h3>
-            <ChartInfoLamp info="Distribuição dos impedimentos por faixa de tempo parado (0-3d, 4-7d, 8-14d, 15-30d, 30d+). Muitos itens na faixa alta indica problemas sistêmicos." />
+            <h3 className="text-xl font-bold text-white mb-4">⏱️ Distribuição por Tempo Impedido</h3>
+            <ChartInfoLamp info="Distribuição dos impedimentos por faixa de tempo impedido (0-3d, 4-7d, 8-14d, 15-30d, 30d+), contado desde que o item ficou impedido. Muitos itens na faixa alta indica problemas sistêmicos." />
             <ResponsiveContainer width="100%" height={250}>
               <BarChart data={impedimentosPorTempoParado.map(({ items, ...rest }) => rest)} margin={{ top: 20, right: 30, left: 20, bottom: 20 }}>
                 <XAxis 
@@ -518,8 +531,8 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
               <div className="text-4xl">🚨</div>
               <div>
                 <h3 className="text-2xl font-bold text-white">Top 10 Impedimentos Mais Críticos</h3>
-                <ChartInfoLamp info="Os 10 impedimentos mais antigos/críticos ordenados por dias parados. Clique nos links para abrir no Azure DevOps." />
-                <p className="text-red-200 text-sm">Itens com maior tempo parado - requerem atenção imediata</p>
+                <ChartInfoLamp info="Os 10 itens impedidos há mais tempo. Dias impedido contam desde a revisão em que a tag IMPEDIMENTO ou o campo Impedimento foi marcado (histórico do Azure DevOps). 'Sem atualização' conta desde a última alteração de qualquer tipo no item (comentário, campo, status). Clique nos links para abrir no Azure DevOps." />
+                <p className="text-red-200 text-sm">Itens impedidos há mais tempo - requerem atenção imediata</p>
               </div>
             </div>
 
@@ -539,18 +552,19 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
                     </div>
                     
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-2">
-                        <a 
-                          href={getWorkItemUrl(item.workItemId)} 
-                          target="_blank" 
+                      <div className="flex flex-wrap items-center gap-2 mb-2">
+                        <a
+                          href={getWorkItemUrl(item.workItemId)}
+                          target="_blank"
                           rel="noopener noreferrer"
                           className="text-white hover:text-red-400 font-bold"
                         >
                           #{item.workItemId}
                         </a>
                         <span className="bg-red-600 text-white px-2 py-1 rounded text-xs font-bold">
-                          {item.daysStopped} DIAS PARADO
+                          {item.daysStopped} DIAS IMPEDIDO
                         </span>
+                        <span className="text-red-200 text-xs">sem atualização há {item.daysNoUpdate} dias</span>
                       </div>
                       
                       <a 
@@ -562,7 +576,7 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
                         {item.title}
                       </a>
 
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
                         <div>
                           <span className="text-ds-text">👥 Time: </span>
                           <span className="text-white font-medium">{item.team || 'Sem time'}</span>
@@ -574,6 +588,10 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
                         <div>
                           <span className="text-ds-text">👤 Responsável: </span>
                           <span className="text-white font-medium">{item.assignedTo || 'Não atribuído'}</span>
+                        </div>
+                        <div>
+                          <span className="text-ds-text">🚧 Impedido desde: </span>
+                          <span className="text-white">{item.impedimentoDesde ? new Date(item.impedimentoDesde).toLocaleDateString('pt-BR') : '-'}</span>
                         </div>
                         <div>
                           <span className="text-ds-text">📅 Última atualização: </span>
