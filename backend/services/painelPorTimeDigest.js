@@ -95,8 +95,20 @@ async function buscarItensDoPainel(sql, times) {
   return rows.map(montarWorkItem);
 }
 
+// Metas editadas no painel (admin) por cima das padrão — mesma mescla da tela (PainelMensalDashboard.tsx),
+// pra cor do e-mail bater com a da tela. Sem configuração salva (ou ilegível), valem as padrão.
+const META_KEY = 'metas_painel_mensal';
+async function carregarMetas(sql) {
+  const rows = await sql`SELECT value FROM app_settings WHERE key = ${META_KEY}`;
+  let salvas = null;
+  try { salvas = rows[0]?.value ? JSON.parse(rows[0].value) : null; } catch (err) {
+    console.error(`❌ ${META_KEY} ilegível, usando as metas padrão:`, err.message);
+  }
+  return { ...METAS_PADRAO, ...salvas };
+}
+
 // Números atual vs anterior por time, só as métricas do perfil de cada um, com meta e se está dentro dela.
-function montarContextoIA(painel, buckets) {
+function montarContextoIA(painel, buckets, metas = METAS_PADRAO) {
   const [labelAnterior, labelAtual] = painel.labels;
   return {
     periodoAnterior: labelAnterior,
@@ -104,12 +116,12 @@ function montarContextoIA(painel, buckets) {
     times: painel.times.map(team => ({
       time: team,
       metricas: Object.fromEntries(metricasDoTime(team).map(key => {
-        const faixa = faixaDoTime(METAS_PADRAO[key], team);
+        const faixa = faixaDoTime(metas[key], team);
         const atual = painel.porTime[key][team][1];
-        return [METAS_PADRAO[key].label, {
+        return [metas[key].label, {
           anterior: painel.porTime[key][team][0],
           atual,
-          meta: textoFaixa(faixa, METAS_PADRAO[key].unidade),
+          meta: textoFaixa(faixa, metas[key].unidade),
           dentroDaMeta: dentroDaFaixa(atual, faixa),
         }];
       })),
@@ -122,11 +134,11 @@ function corDaCelula(dentro) {
   return dentro === true ? 'verde' : dentro === false ? 'vermelho' : 'cinza';
 }
 
-function montarDadosEmail(painel) {
+function montarDadosEmail(painel, metas = METAS_PADRAO) {
   return painel.times.map(team => ({
     nome: team,
     metricas: metricasDoTime(team).map(key => {
-      const meta = METAS_PADRAO[key];
+      const meta = metas[key];
       const faixa = faixaDoTime(meta, team);
       const atual = painel.porTime[key][team][1];
       return {
@@ -151,8 +163,9 @@ async function runPainelPorTimeDigest(sql, overrideRecipients) {
   const itens = await buscarItensDoPainel(sql, TIMES_PADRAO_PAINEL);
   const painel = buildPainelMensal(itens, buckets, TIMES_PADRAO_PAINEL);
   if (!painel.times.length) return; // sem dados no período — não grava log, gate tenta de novo amanhã
+  const metas = await carregarMetas(sql);
 
-  const insight = await generatePainelPorTimeInsight(montarContextoIA(painel, buckets))
+  const insight = await generatePainelPorTimeInsight(montarContextoIA(painel, buckets, metas))
     .catch(err => { console.error('❌ generatePainelPorTimeInsight error:', err.message); return null; });
 
   const { subject, html } = emailService.painelPorTimeDigestEmail({
@@ -164,13 +177,13 @@ async function runPainelPorTimeDigest(sql, overrideRecipients) {
       // A meta do departamento é mensal e o e-mail é quinzenal: mostra a meta "por mês", sem pintar (15 dias
       // ficariam sempre verdes contra uma meta de 30).
       metricas: [['departamento', painel.departamento.total], ['departamentoGestao', painel.departamento.gestao]].map(([key, vals]) => {
-        const meta = METAS_PADRAO[key];
+        const meta = metas[key];
         return {
           label: meta.label, unidade: '', anterior: vals[0], atual: vals[1], cor: 'cinza',
           metaTexto: temMeta(meta) ? `${textoFaixa(meta, '')} por mês` : 'sem meta',
         };
       }),
-    }, ...montarDadosEmail(painel)],
+    }, ...montarDadosEmail(painel, metas)],
     insight,
   });
 
@@ -192,6 +205,8 @@ module.exports = {
   REPORT_KEY,
   deveEnviar,
   buildBuckets,
+  carregarMetas,
+  montarDadosEmail,
   runPainelPorTimeDigest,
   runPainelPorTimeDigestIfDue,
 };

@@ -175,8 +175,8 @@ function adminOverviewDigestEmail({ impediments, totalImpediments, newImpediment
     `<li>#${i.work_item_id} — ${i.title || 'sem título'} <span style="color:#6b7280;">(${i.team || 'sem time'}, ${i.assigned_to || 'sem responsável'}${extra ? ', ' + extra : ''})</span></li>`;
 
   const newImpedimentosRows = newImpediments.length
-    ? newImpediments.map(i => formatWorkItemRow(i, `aberto há ${i.days_stopped}d`)).join('')
-    : '<li style="color:#6b7280;">Sem impedimentos abertos nesta semana.</li>';
+    ? newImpediments.map(i => formatWorkItemRow(i, `impedido há ${i.days_stopped}d`)).join('')
+    : '<li style="color:#6b7280;">Nenhum item entrou em impedimento nesta semana.</li>';
 
   const impedimentosRows = impediments.length
     ? impediments.map(i => formatWorkItemRow(i, `impedido há ${i.days_stopped}d`)).join('')

@@ -288,7 +288,8 @@ const App = () => {
       startDate = new Date(year, month - 1, 1);
       endDate = new Date(year, month, 0, 23, 59, 59);
     } else if (workItemFilters.periodMode === 'custom' && workItemFilters.customStartDate && workItemFilters.customEndDate) {
-      startDate = new Date(workItemFilters.customStartDate);
+      // 'T00:00:00' = meia-noite local (sem isso 'yyyy-mm-dd' vira meia-noite UTC = 21h do dia anterior aqui).
+      startDate = new Date(workItemFilters.customStartDate + 'T00:00:00');
       endDate = new Date(workItemFilters.customEndDate + 'T23:59:59');
     } else if (workItemFilters.period === -1) {
       // Começo do Mês (-30): equivalente à query Azure DevOps @StartOfMonth('-30d') AND < @StartOfMonth
@@ -302,6 +303,9 @@ const App = () => {
 
   const filteredWorkItems = useMemo(() => {
     const { startDate, endDate } = periodDates;
+    // period 0 é "Todos" — mas o Personalizado também grava period 0, e aí o intervalo escolhido tem que valer.
+    const filtraPorData = workItemFilters.period !== 0
+      || (workItemFilters.periodMode === 'custom' && !!workItemFilters.customStartDate && !!workItemFilters.customEndDate);
 
     return workItems.filter(item => {
       // Usa closedDate para itens concluídos (throughput preciso), changedDate para demais
@@ -309,12 +313,12 @@ const App = () => {
       const itemDate = isCompleted && item.closedDate 
         ? new Date(item.closedDate as string) 
         : new Date(item.changedDate || item.createdDate);
-      if (workItemFilters.period !== 0 && (itemDate < startDate || itemDate > endDate)) return false;
+      if (filtraPorData && (itemDate < startDate || itemDate > endDate)) return false;
       if (workItemFilters.teams.length > 0 && !workItemFilters.teams.includes(item.team)) return false;
       if (workItemFilters.assignedTos.length > 0 && !workItemFilters.assignedTos.includes(item.assignedTo || '')) return false;
       if (workItemFilters.types.length > 0 && !workItemFilters.types.includes(item.type)) return false;
       if (workItemFilters.states.length > 0 && !workItemFilters.states.includes(item.state)) return false;
-      if (workItemFilters.clients.length > 0 && item.tipoCliente && !workItemFilters.clients.includes(item.tipoCliente)) return false;
+      if (workItemFilters.clients.length > 0 && !workItemFilters.clients.includes(item.tipoCliente || '')) return false;
       if (workItemFilters.priorities.length > 0 && !workItemFilters.priorities.includes(String(item.priority || ''))) return false;
       const itemTags = Array.isArray(item.tags) ? item.tags : (item.tags ? item.tags.split(';').map(t => t.trim()) : []);
       if (workItemFilters.tags.length > 0 && (!itemTags.length || !itemTags.some(t => workItemFilters.tags.includes(t)))) return false;
@@ -523,7 +527,7 @@ const App = () => {
               <SummaryCard title="Concluídos no Período" value={completed} onClick={() => setModalData({ title: 'Concluídos no Período', items: perfCompletedItems, color: '#64FFDA' })} />
               <SummaryCard title="Em Progresso" value={inProgress} onClick={() => setModalData({ title: 'Em Progresso', items: perfInProgressItems, color: '#47C5FB' })} />
               <SummaryCard title="Cycle Time Médio" value={avgCycleTime} unit="dias" onClick={() => setModalData({ title: 'Itens usados no Cycle Time Médio', items: perfCompletedItems, color: '#FFB86C' })} />
-              <SummaryCard title="Taxa de Conclusão" value={`${previousPeriodComparison?.completionRate ?? 0}%`} onClick={() => setModalData({ title: 'Concluídos no Período', items: perfCompletedItems, color: '#64FFDA' })} />
+              <SummaryCard title="Taxa de Conclusão" value={`${total > 0 ? Math.round((completed / total) * 100) : 0}%`} onClick={() => setModalData({ title: 'Concluídos no Período', items: perfCompletedItems, color: '#64FFDA' })} />
             </div>
             {/* Comparison with previous period */}
             {previousPeriodComparison && previousPeriodComparison.prevTotal > 0 && (

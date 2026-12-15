@@ -18,7 +18,8 @@ const transformApiDataToWorkItem = (apiItem: any): WorkItem => {
     createdDate: new Date(apiItem.createdDate),
     changedDate: new Date(apiItem.changedDate),
     closedDate: apiItem.closedDate ? new Date(apiItem.closedDate) : null,
-    tags: apiItem.tags ? apiItem.tags.split(',').map((t: string) => t.trim()) : [],
+    // O Azure DevOps grava System.Tags como "a; b" — separar por ';' (por ',' juntava as tags numa só).
+    tags: apiItem.tags ? apiItem.tags.split(';').map((t: string) => t.trim()).filter(Boolean) : [],
     // timeInStatusDays vem pronto da API (histórico real de transição de status), não é mais estimado aqui.
     timeInStatusDays: apiItem.timeInStatusDays || undefined,
     codeReviewLevel1: apiItem.codeReviewLevel1 || null,

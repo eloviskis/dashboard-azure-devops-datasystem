@@ -473,8 +473,35 @@ const PainelMensalDashboard: React.FC<Props> = ({ data }) => {
     return row;
   });
 
-  const graficoMetrica = (key: MetricKey) => {
+  // Faixa de meta de cada time do gráfico — a mesma da tabela (faixaDoTime, com o override por time, ex.
+  // Sustentação CT 10–12), sem repetir faixa igual. Com mais de uma faixa no gráfico, cada uma leva o nome
+  // dos seus times. Antes só a meta geral era desenhada. extendDomain: o padrão do Recharts ('discard') some
+  // com a faixa inteira quando ela passa do topo do eixo (ex.: todo CT abaixo de 34 → sem a faixa 20–34).
+  const marcasDeMeta = (key: MetricKey) => {
     const meta = metas[key];
+    const grupos = new Map<string, { faixa: Faixa; times: string[] }>();
+    timesDaMetrica(key).forEach(t => {
+      const faixa = faixaDoTime(meta, t);
+      if (!temMeta(faixa)) return;
+      const k = `${faixa.min}|${faixa.max}`;
+      const grupo = grupos.get(k) ?? { faixa, times: [] };
+      grupo.times.push(nomeTime(t));
+      grupos.set(k, grupo);
+    });
+    const deQuem = (times: string[]) => (grupos.size > 1 ? ` (${times.join(', ')})` : '');
+    const rotulo = (value: string) => ({ value, fill: '#64FFDA', fontSize: 10, position: 'insideTopRight' as const });
+    return [...grupos.entries()].map(([k, { faixa, times }]) => {
+      if (faixa.min !== null && faixa.max !== null) {
+        return <ReferenceArea key={k} y1={faixa.min} y2={faixa.max} fill="#64FFDA" fillOpacity={0.08} ifOverflow="extendDomain"
+          label={grupos.size > 1 ? rotulo(`meta${deQuem(times)}`) : undefined} />;
+      }
+      const y = (faixa.max ?? faixa.min) as number;
+      const texto = faixa.max !== null ? `limite ${faixa.max}${meta.unidade}` : `mínimo ${faixa.min}${meta.unidade}`;
+      return <ReferenceLine key={k} y={y} stroke="#64FFDA" strokeDasharray="4 4" ifOverflow="extendDomain" label={rotulo(`${texto}${deQuem(times)}`)} />;
+    });
+  };
+
+  const graficoMetrica = (key: MetricKey) => {
     const rows = linhasGrafico(key);
     return (
       <ResponsiveContainer width="100%" height={260}>
@@ -484,12 +511,7 @@ const PainelMensalDashboard: React.FC<Props> = ({ data }) => {
           <YAxis stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} />
           <Tooltip contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff' }} />
           <Legend />
-          {meta.min !== null && meta.max !== null && (
-            <ReferenceArea y1={meta.min} y2={meta.max} fill="#64FFDA" fillOpacity={0.08} />
-          )}
-          {meta.max !== null && meta.min === null && (
-            <ReferenceLine y={meta.max} stroke="#64FFDA" strokeDasharray="4 4" label={{ value: `limite ${meta.max}${meta.unidade}`, fill: '#64FFDA', fontSize: 10 }} />
-          )}
+          {marcasDeMeta(key)}
           {timesDaMetrica(key).map((t, i) => (
             <Line key={t} type="monotone" dataKey={nomeTime(t)} stroke={CHART_COLORS.palette[i % CHART_COLORS.palette.length]} strokeWidth={2} dot={{ r: 3 }} connectNulls={false} />
           ))}
@@ -501,7 +523,6 @@ const PainelMensalDashboard: React.FC<Props> = ({ data }) => {
   // Gráfico de barras: mesmos dados do gráfico de linha, uma barra por time e período. Clicar numa barra abre
   // o modal com os itens daquele número (itensDaMetrica, mesmos predicados do cálculo em painelMensal.ts).
   const graficoBarras = (key: MetricKey) => {
-    const meta = metas[key];
     const rows = linhasGrafico(key);
     return (
       <ResponsiveContainer width="100%" height={220}>
@@ -514,12 +535,7 @@ const PainelMensalDashboard: React.FC<Props> = ({ data }) => {
             formatter={(value: number, name: string) => [value, `${name} (clique na barra para ver os itens)`]}
           />
           <Legend />
-          {meta.min !== null && meta.max !== null && (
-            <ReferenceArea y1={meta.min} y2={meta.max} fill="#64FFDA" fillOpacity={0.08} />
-          )}
-          {meta.max !== null && meta.min === null && (
-            <ReferenceLine y={meta.max} stroke="#64FFDA" strokeDasharray="4 4" />
-          )}
+          {marcasDeMeta(key)}
           {timesDaMetrica(key).map((t, i) => (
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             <Bar key={t} dataKey={nomeTime(t)} fill={CHART_COLORS.palette[i % CHART_COLORS.palette.length]} cursor="pointer"

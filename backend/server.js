@@ -4222,7 +4222,7 @@ async function buildDevTeamMap() {
 }
 
 // Visão geral da operação para admins: impedimentos mais antigos (mesma regra da tela "Impedimentos" —
-// tags contendo "IMPEDIMENTO") + resumo simples por time (em andamento, entregues nos últimos 7 dias, bugs abertos).
+// campo Impedimento ou tag "IMPEDIMENTO", só em aberto) + resumo simples por time (em andamento, entregues nos últimos 7 dias, bugs abertos).
 // Estados "concluído" reaproveitados de GET /api/devtracker/active-tasks.
 // overrideRecipients: se informado (reenvio manual pra pessoas específicas), ignora o mapeamento por cargo.
 async function runAdminOverviewDigest(overrideRecipients) {
@@ -4252,24 +4252,30 @@ async function runAdminOverviewDigest(overrideRecipients) {
   const lastMondayStr = lastMonday.toISOString();
   const nowStr = now.toISOString();
 
+  // Impedido = mesma regra da aba Impedimentos (ImpedimentosDashboard.tsx, services/impedimentoDesde.js#estaImpedido):
+  // campo Custom.Impedimento marcado OU tag IMPEDIMENTO, só itens em aberto. Só a tag deixava de fora quem é
+  // marcado só no campo e trazia item já fechado que ficou com a tag.
   const [impedimentRows, newImpedimentRows, externalBlockRows, reviewedPrRows, devNameRows, resolvedImpedimentRows, devTeamMap, prThroughputRows] = await Promise.all([
     sql`
       SELECT work_item_id, title, team, assigned_to,
         GREATEST(0, EXTRACT(DAY FROM NOW() - COALESCE(impedimento_desde, COALESCE(changed_date, created_date)::timestamptz)))::int AS days_stopped,
         COUNT(*) OVER() AS total_count
       FROM work_items
-      WHERE tags IS NOT NULL AND UPPER(tags) LIKE '%IMPEDIMENTO%'
+      WHERE (impedimento = true OR UPPER(COALESCE(tags, '')) LIKE '%IMPEDIMENTO%')
+        AND state NOT IN ('Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto','Removed')
       ORDER BY days_stopped DESC NULLS LAST
       LIMIT 10
     `,
-    // Impedimentos novos: mesma regra de tag, mas criados nos últimos 7 dias — mostrados antes da lista "mais antigos".
+    // Impedimentos novos: mesma regra, mas que entraram no impedimento nos últimos 7 dias (impedimento_desde) —
+    // mostrados antes da lista "mais antigos".
     sql`
       SELECT work_item_id, title, team, assigned_to,
-        GREATEST(0, EXTRACT(DAY FROM NOW() - COALESCE(changed_date, created_date)::timestamp))::int AS days_stopped
+        GREATEST(0, EXTRACT(DAY FROM NOW() - COALESCE(impedimento_desde, COALESCE(changed_date, created_date)::timestamptz)))::int AS days_stopped
       FROM work_items
-      WHERE tags IS NOT NULL AND UPPER(tags) LIKE '%IMPEDIMENTO%'
-        AND created_date >= ${sevenDaysAgoStr}
-      ORDER BY created_date DESC
+      WHERE (impedimento = true OR UPPER(COALESCE(tags, '')) LIKE '%IMPEDIMENTO%')
+        AND state NOT IN ('Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto','Removed')
+        AND COALESCE(impedimento_desde, COALESCE(changed_date, created_date)::timestamptz) >= ${sevenDaysAgoStr}
+      ORDER BY days_stopped ASC
     `,
     // Tarefas com Bloqueio Externo (Custom.Block no Azure DevOps) ainda em aberto.
     sql`
@@ -4475,7 +4481,7 @@ async function runWeeklyTeamReport(overrideRecipients) {
     sql`
       SELECT team, COUNT(*) AS count FROM work_items
       WHERE team IS NOT NULL AND team != ''
-        AND tags IS NOT NULL AND UPPER(tags) LIKE '%IMPEDIMENTO%'
+        AND (impedimento = true OR UPPER(COALESCE(tags, '')) LIKE '%IMPEDIMENTO%')
         AND state NOT IN ('Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto','Removed')
       GROUP BY team
     `,
