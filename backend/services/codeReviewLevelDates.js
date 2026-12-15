@@ -56,7 +56,8 @@ async function fetchRevisions({ organization, project, pat }, workItemId) {
   const all = [];
   for (let skip = 0; ; skip += 200) {
     const url = `https://dev.azure.com/${organization}/${project}/_apis/wit/workitems/${workItemId}/revisions?$top=200&$skip=${skip}&api-version=7.0`;
-    const page = (await axios.get(url, { headers: getAuthHeader(pat) })).data.value || [];
+    // timeout: sem ele, uma chamada pendurada travava a sync inteira (que chama isto card a card)
+    const page = (await axios.get(url, { headers: getAuthHeader(pat), timeout: 60000 })).data.value || [];
     all.push(...page);
     if (page.length < 200) return all;
   }

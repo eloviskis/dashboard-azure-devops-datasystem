@@ -24,6 +24,7 @@ const { getDailyReviewRanking } = require('./services/reviewRanking');
 const { runPainelPorTimeDigest, runPainelPorTimeDigestIfDue, ESTADOS_DOING, cicloDias } = require('./services/painelPorTimeDigest');
 const { initRetroSchema, registerRetro } = require('./retro');
 const { initRetroBoardSchema, registerRetroBoard } = require('./retroBoard');
+const { initFluxoSchema, registerFluxoDevQa, coletarFluxo } = require('./fluxoDevQa');
 
 // Database driver: PostgreSQL (pg) with connection pooling
 const { Pool, types } = require('pg');
@@ -593,6 +594,7 @@ const initDatabase = async () => {
     // Aba Retrô (depende de users e devtracker_developers, criadas acima)
     await initRetroSchema(sql);
     await initRetroBoardSchema(sql);
+    await initFluxoSchema(sql); // aba Fluxo Dev/QA (fluxoDevQa.js)
 
     console.log('✅ Database initialized');
   } catch (error) {
@@ -1014,6 +1016,17 @@ async function syncData() {
         if (pendentesImpedimento.length > 0) console.log(`   ✅ "Impedido desde" sincronizado: ${pendentesImpedimento.length} itens`);
       } catch (error) {
         console.error('⚠️ Não foi possível sincronizar o "impedido desde":', error.message);
+      }
+
+      // Aba Fluxo Dev/QA (fluxoDevQa.js): histórico completo dos cards dos 5 times, só de quem mudou desde a
+      // última coleta (no máximo 400 por rodada; a carga inicial roda à parte: node fluxoDevQa.js 180).
+      try {
+        const fluxo = await coletarFluxo(sql, AZURE_CONFIG);
+        if (fluxo.pendentes > 0) {
+          console.log(`   ✅ Fluxo dev/QA: ${fluxo.coletados} cards coletados, ${fluxo.falhas} falhas, ${fluxo.divergentes} eventos com coluna e estado divergentes, ${fluxo.semPessoa} trechos sem pessoa`);
+        }
+      } catch (error) {
+        console.error('⚠️ Não foi possível coletar o fluxo dev/QA:', error.message);
       }
 
       // Alertas imediatos: detecta tarefas que acabaram de entrar em estado de code review
@@ -3982,6 +3995,8 @@ app.post('/api/ceremonies/calendar-import/confirm', authenticateToken, async (re
 // Aba Retrô: /api/retro/* (retro.js). Precisa vir antes do 404 abaixo.
 registerRetro(app, { getSql: () => sql, authenticateToken });
 registerRetroBoard(app, { getSql: () => sql, authenticateToken });
+// Aba Fluxo Dev/QA: /api/fluxo-dev-qa (fluxoDevQa.js)
+registerFluxoDevQa(app, { getSql: () => sql, authenticateToken });
 
 // 404 Handler
 app.use((req, res) => {

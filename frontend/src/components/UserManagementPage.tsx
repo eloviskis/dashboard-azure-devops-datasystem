@@ -50,6 +50,7 @@ const ALL_TABS = [
   { id: 'item-list',           label: 'Lista de Itens' },
   { id: 'documentation',       label: '📖 Documentação' },
   { id: 'devtracker',          label: '🗂️ DevTracker' },
+  { id: 'fluxo-dev-qa',        label: '🧭 Fluxo Dev/QA' },
   { id: 'rituals',             label: '🗓️ Ritos & Cerimônias' },
   { id: 'retro',               label: '🔁 Retrô' },
   { id: 'qa-tracker',         label: '🧪 QA Tracker' },

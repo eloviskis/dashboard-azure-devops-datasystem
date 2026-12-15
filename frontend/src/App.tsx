@@ -63,6 +63,7 @@ import SLATrackingDashboard from './components/SLATrackingDashboard.tsx';
 import ExecutiveHomeDashboard from './components/ExecutiveHomeDashboard.tsx';
 import FlowEfficiencyChart from './components/FlowEfficiencyChart.tsx';
 import PainelMensalDashboard from './components/PainelMensalDashboard.tsx';
+import FluxoDevQADashboard from './components/FluxoDevQADashboard.tsx';
 import ActivityHeatmap from './components/ActivityHeatmap.tsx';
 import ReworkAnalysisChart from './components/ReworkAnalysisChart.tsx';
 import StoryPointsVsCycleTimeChart from './components/StoryPointsVsCycleTimeChart.tsx';
@@ -138,11 +139,11 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
   );
 };
 
-type Tab ='executive' | 'team-insights' | 'team-evolution' | 'cycle-analytics' | 'performance' | 'quality' | 'kanban' | 'detailed-throughput' | 'bottlenecks' | 'tags' | 'clients' | 'montecarlo' | 'item-list' | 'rootcause' | 'period-comparison' | 'backlog' | 'impedimentos' | 'po-analysis' | 'pull-requests' | 'scrum-ctc' | 'gantt' | 'dora' | 'sla' | 'metas' | 'documentation' | 'team-comparison' | 'devtracker' | 'rituals' | 'qa-tracker' | 'painel-mensal' | 'retro';
+type Tab ='executive' | 'team-insights' | 'team-evolution' | 'cycle-analytics' | 'performance' | 'quality' | 'kanban' | 'detailed-throughput' | 'bottlenecks' | 'tags' | 'clients' | 'montecarlo' | 'item-list' | 'rootcause' | 'period-comparison' | 'backlog' | 'impedimentos' | 'po-analysis' | 'pull-requests' | 'scrum-ctc' | 'gantt' | 'dora' | 'sla' | 'metas' | 'documentation' | 'team-comparison' | 'devtracker' | 'rituals' | 'qa-tracker' | 'painel-mensal' | 'retro' | 'fluxo-dev-qa';
 
 type QuickFilter = 'weekly' | 'biweekly' | 'monthly' | 'global';
 
-const QUICK_FILTER_EXCLUDED_TABS: Tab[] = ['period-comparison', 'team-comparison', 'pull-requests', 'documentation', 'devtracker', 'team-evolution', 'rituals', 'qa-tracker', 'painel-mensal', 'team-insights', 'cycle-analytics', 'scrum-ctc', 'gantt', 'retro'];
+const QUICK_FILTER_EXCLUDED_TABS: Tab[] = ['period-comparison', 'team-comparison', 'pull-requests', 'documentation', 'devtracker', 'team-evolution', 'rituals', 'qa-tracker', 'painel-mensal', 'team-insights', 'cycle-analytics', 'scrum-ctc', 'gantt', 'retro', 'fluxo-dev-qa'];
 
 const DEFAULT_TAB_CONFIG = [
   // 🧭 1. Camada Executiva
@@ -180,6 +181,7 @@ const DEFAULT_TAB_CONFIG = [
   { id: 'documentation', label: '📖 Documentação', visible: true },
   // 👤 8. Gestão do Time
   { id: 'devtracker', label: '🗂️ DevTracker', visible: true },
+  { id: 'fluxo-dev-qa', label: '🧭 Fluxo Dev/QA', visible: true },
   // 🏛️ 9. Governança Ágil
   { id: 'rituals', label: '🗓️ Ritos & Cerimônias', visible: true },
   { id: 'retro', label: '🔁 Retrô', visible: true },
@@ -900,6 +902,8 @@ const App = () => {
         );
       case 'devtracker':
         return <DevTrackerDashboard />;
+      case 'fluxo-dev-qa':
+        return <FluxoDevQADashboard />;
       case 'rituals':
         return <CeremoniesDashboard />;
       case 'qa-tracker':
@@ -991,7 +995,7 @@ const App = () => {
           onOpenTabsConfig={openTabsConfig}
         />
       <div className="flex-1 min-w-0 p-6 md:p-10">
-        {activeTab !== 'cycle-analytics' && activeTab !== 'team-insights' && activeTab !== 'pull-requests' && activeTab !== 'scrum-ctc' && activeTab !== 'gantt' && activeTab !== 'team-comparison' && activeTab !== 'period-comparison' && activeTab !== 'devtracker' && activeTab !== 'team-evolution' && activeTab !== 'rituals' && activeTab !== 'qa-tracker' && activeTab !== 'painel-mensal' && activeTab !== 'retro' && (
+        {activeTab !== 'cycle-analytics' && activeTab !== 'team-insights' && activeTab !== 'pull-requests' && activeTab !== 'scrum-ctc' && activeTab !== 'gantt' && activeTab !== 'team-comparison' && activeTab !== 'period-comparison' && activeTab !== 'devtracker' && activeTab !== 'team-evolution' && activeTab !== 'rituals' && activeTab !== 'qa-tracker' && activeTab !== 'painel-mensal' && activeTab !== 'retro' && activeTab !== 'fluxo-dev-qa' && (
         <div className="relative">
           <button
             onClick={() => setFilterBarCollapsed(!filterBarCollapsed)}

@@ -23,7 +23,7 @@ const TAB_GROUPS: { label: string; ids: string[] }[] = [
   { label: 'Visões Específicas', ids: ['clients', 'scrum-ctc', 'gantt', 'team-comparison'] },
   { label: 'Operacional / Dados Brutos', ids: ['item-list'] },
   { label: 'Suporte e Governança', ids: ['documentation'] },
-  { label: 'Gestão do Time', ids: ['devtracker'] },
+  { label: 'Gestão do Time', ids: ['fluxo-dev-qa', 'devtracker'] },
   { label: 'Governança Ágil', ids: ['rituals', 'retro'] },
   { label: 'Qualidade', ids: ['qa-tracker'] },
   { label: 'Painel por Time', ids: ['painel-mensal'] },
