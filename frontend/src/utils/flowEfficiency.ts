@@ -1,41 +1,32 @@
-// Flow Efficiency: quanto do tempo de vida do item alguém estava de fato trabalhando nele.
-// A base é o timeInStatusDays, que vem do histórico REAL de transição de estado do Azure DevOps
+// Flow Efficiency na regra do Painel por Time, a mesma da planilha da gestão (configuração da GetNaves, ver
+// painelMensal.ts):
+// - só Issue e User Story;
+// - em cada item, ativo ÷ (ativo + fila); o número do time é a média dos itens, não a soma dos tempos;
+// - ativo = Active, Testando QA e Testing; fila = Aguardando/Fazendo code review, Aguardando QA e CodeReview.
+//   Os outros status (New, Para desenvolver, pós-entrega...) ficam fora da conta.
+// A base é o timeInStatusDays, do histórico real de transição de estado do Azure DevOps
 // (feed Analytics WorkItemRevisions — ver backend/services/stateHistory.js), não de estimativa.
 import type { WorkItem } from '../types.ts';
 import { COMPLETED_STATES } from './metrics.ts';
+import { ESTADOS_ATIVOS, ESTADOS_FILA, TIPOS_FLUXO_CT, eficienciaItem } from './painelMensal.ts';
 
 export type StatusBucket = 'active' | 'wait' | 'excluded';
 
-// Alguém está de fato trabalhando no item. Match por substring pra cobrir variação de caixa e
-// idioma que existe de verdade nos dados ('Fazendo code review', 'desenvolvendo', 'CodeReview').
-const ACTIVE_WORK_STATES = [
-  'active', 'ativo', 'fazendo code review', 'testando qa',
-  'design', 'testing', 'codereview', 'desenvolvendo', 'ux/ui',
-];
-
-// Pós-entrega: o trabalho acabou, o que sobra é burocracia de fechamento (item que ficou em
-// Finished esperando alguém mover pra Closed). Fica FORA da conta — senão o time que não fecha
-// item formalmente no Azure aparece como ineficiente.
-// Match EXATO de propósito: 'Pronto para Desenvolvimento' é fila de backlog, não entrega.
-const POST_DELIVERY_STATES = [
-  'finished', 'resolved', 'pronto', 'closed', 'fechado', 'done', 'removed',
-];
-
 export function classifyStatus(status: string): StatusBucket {
   const s = status.toLowerCase().trim();
-  if (POST_DELIVERY_STATES.includes(s)) return 'excluded';
-  if (ACTIVE_WORK_STATES.some(a => s.includes(a))) return 'active';
-  return 'wait';
+  if (ESTADOS_ATIVOS.includes(s)) return 'active';
+  if (ESTADOS_FILA.includes(s)) return 'wait';
+  return 'excluded';
 }
 
 export interface TeamFlowEfficiency {
   team: string;
-  efficiency: number;   // % — é literalmente a fatia verde da barra
+  efficiency: number;   // % — média da eficiência dos itens do time, uma casa (igual ao Painel)
   waitPct: number;      // 100 - efficiency
   activeDays: number;   // média por item
   waitDays: number;     // média por item
   topWaitStatus: string | null;
-  topWaitDays: number;  // média por item do maior status de espera
+  topWaitDays: number;  // média por item do maior status de fila
   count: number;
   items: WorkItem[];
 }
@@ -47,24 +38,18 @@ export interface FlowEfficiencyResult {
   statusesByBucket: Record<StatusBucket, string[]>;
 }
 
-const pct = (active: number, wait: number) => {
-  const total = active + wait;
-  return total > 0 ? Math.round((active / total) * 100) : 0;
-};
-
 const avg1 = (total: number, count: number) => Math.round((total / count) * 10) / 10;
 
 export interface ItemFlowTime {
   activeDays: number;   // bruto, sem arredondar — quem exibe arredonda
   waitDays: number;
-  efficiency: number;   // % do próprio item
+  efficiency: number;   // % do próprio item, inteiro (só para exibir)
   topWaitStatus: string | null;
   topWaitDays: number;
   waitByStatus: Record<string, number>;
 }
 
-// Quebra de um item só. O gráfico soma tempo, não itens: todo item concluído tem os dois lados,
-// então isto responde "quanto ESTE item pesou em cada lado", não "de que lado ele está".
+// Quebra de um item só: quanto ESTE item pesou em trabalho e em fila (lista que abre ao clicar na barra).
 export function splitItemTime(item: WorkItem): ItemFlowTime {
   let activeDays = 0;
   let waitDays = 0;
@@ -81,37 +66,44 @@ export function splitItemTime(item: WorkItem): ItemFlowTime {
 
   const [topWaitStatus, topWaitDays] = Object.entries(waitByStatus)
     .sort((a, b) => b[1] - a[1])[0] || [null, 0];
+  const total = activeDays + waitDays;
 
-  return { activeDays, waitDays, efficiency: pct(activeDays, waitDays), topWaitStatus, topWaitDays, waitByStatus };
+  return { activeDays, waitDays, efficiency: total > 0 ? Math.round((activeDays / total) * 100) : 0, topWaitStatus, topWaitDays, waitByStatus };
 }
 
-// minItems: time com pouquíssimo item concluído vira ruído estatístico no ranking.
+// minItems: time com pouquíssimo item concluído vira ruído estatístico no ranking. Item sem time entra no geral,
+// mas não no ranking.
 export function computeFlowEfficiency(items: WorkItem[], minItems = 3): FlowEfficiencyResult {
   const completedItems = items.filter(i =>
-    COMPLETED_STATES.includes(i.state) && i.timeInStatusDays
+    COMPLETED_STATES.includes(i.state) && TIPOS_FLUXO_CT.includes(i.type) && eficienciaItem(i) !== null
   );
 
   const statusesByBucket: Record<StatusBucket, string[]> = { active: [], wait: [], excluded: [] };
   const seen = new Set<string>();
   const teamMap: Record<string, {
-    active: number; wait: number; count: number;
+    eff: number; active: number; wait: number; count: number;
     items: WorkItem[]; waitByStatus: Record<string, number>;
   }> = {};
+  let effTotal = 0, activeTotal = 0, waitTotal = 0;
 
   completedItems.forEach(item => {
-    const team = item.team || 'Sem Time';
-    if (!teamMap[team]) teamMap[team] = { active: 0, wait: 0, count: 0, items: [], waitByStatus: {} };
-    const t = teamMap[team];
-    t.items.push(item);
-    t.count++;
-
     Object.keys(item.timeInStatusDays || {}).forEach(status => {
       if (seen.has(status)) return;
       seen.add(status);
       statusesByBucket[classifyStatus(status)].push(status);
     });
 
+    const eff = eficienciaItem(item) as number;
     const split = splitItemTime(item);
+    effTotal += eff;
+    activeTotal += split.activeDays;
+    waitTotal += split.waitDays;
+
+    if (!item.team || item.team === 'Sem Time') return;
+    const t = teamMap[item.team] ??= { eff: 0, active: 0, wait: 0, count: 0, items: [], waitByStatus: {} };
+    t.items.push(item);
+    t.count++;
+    t.eff += eff;
     t.active += split.activeDays;
     t.wait += split.waitDays;
     Object.entries(split.waitByStatus).forEach(([status, days]) => {
@@ -124,11 +116,11 @@ export function computeFlowEfficiency(items: WorkItem[], minItems = 3): FlowEffi
     .map(([team, d]) => {
       const [topWaitStatus, topWaitTotal] = Object.entries(d.waitByStatus)
         .sort((a, b) => b[1] - a[1])[0] || [null, 0];
-      const efficiency = pct(d.active, d.wait);
+      const efficiency = avg1(d.eff, d.count);
       return {
         team,
         efficiency,
-        waitPct: 100 - efficiency,
+        waitPct: avg1(100 - efficiency, 1),
         activeDays: avg1(d.active, d.count),
         waitDays: avg1(d.wait, d.count),
         topWaitStatus,
@@ -139,20 +131,16 @@ export function computeFlowEfficiency(items: WorkItem[], minItems = 3): FlowEffi
     })
     .sort((a, b) => b.efficiency - a.efficiency);
 
-  const totals = Object.values(teamMap).reduce(
-    (acc, d) => ({ active: acc.active + d.active, wait: acc.wait + d.wait, count: acc.count + d.count }),
-    { active: 0, wait: 0, count: 0 }
-  );
-
   Object.values(statusesByBucket).forEach(list => list.sort((a, b) => a.localeCompare(b, 'pt-BR')));
 
+  const n = completedItems.length;
   return {
     teams,
     global: {
-      efficiency: pct(totals.active, totals.wait),
-      activeDays: totals.count > 0 ? avg1(totals.active, totals.count) : 0,
-      waitDays: totals.count > 0 ? avg1(totals.wait, totals.count) : 0,
-      count: totals.count,
+      efficiency: n > 0 ? avg1(effTotal, n) : 0,
+      activeDays: n > 0 ? avg1(activeTotal, n) : 0,
+      waitDays: n > 0 ? avg1(waitTotal, n) : 0,
+      count: n,
     },
     completedItems,
     statusesByBucket,

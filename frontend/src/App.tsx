@@ -38,7 +38,6 @@ import MonteCarloSimulation from './components/MonteCarloSimulation.tsx';
 import TeamThroughputTrendChart from './components/TeamThroughputTrendChart.tsx';
 import ThroughputBreakdownChart from './components/ThroughputBreakdownChart.tsx';
 import BottleneckAnalysisChart from './components/BottleneckAnalysisChart.tsx';
-import RootCauseChart from './components/RootCauseChart.tsx';
 import { RootCauseDashboardWithErrorBoundary } from './components/RootCauseDashboard';
 import { PeriodComparisonDashboard } from './components/PeriodComparisonDashboard';
 import BacklogAnalysisDashboard from './components/BacklogAnalysisDashboard.tsx';
@@ -81,7 +80,8 @@ import RetroDashboard from './components/retro/RetroDashboard.tsx';
 import { WorkItem, WorkItemFilters } from './types.ts';
 
 // Import Metrics
-import { calculatePerformanceMetrics, calculateQualityMetrics, COMPLETED_STATES, IN_PROGRESS_STATES } from './utils/metrics.ts';
+import { calculatePerformanceMetrics, COMPLETED_STATES, IN_PROGRESS_STATES, p85 } from './utils/metrics.ts';
+import { bugProducao } from './utils/painelMensal.ts';
 
 interface ModalData {
   title: string;
@@ -146,9 +146,11 @@ type QuickFilter = 'weekly' | 'biweekly' | 'monthly' | 'global';
 const QUICK_FILTER_EXCLUDED_TABS: Tab[] = ['period-comparison', 'team-comparison', 'pull-requests', 'documentation', 'devtracker', 'team-evolution', 'rituals', 'qa-tracker', 'painel-mensal', 'team-insights', 'cycle-analytics', 'scrum-ctc', 'gantt', 'retro', 'fluxo-dev-qa'];
 
 const DEFAULT_TAB_CONFIG = [
+  // 🏛️ Gestão: o que a gestão acompanha (planilhas de indicadores)
+  { id: 'painel-mensal', label: '📅 Painel por Time', visible: true },
+  { id: 'executive', label: '🎯 Visão Executiva', visible: true },
   // 🧭 1. Camada Executiva
   { id: 'performance', label: '📈 Performance Geral', visible: true },
-  { id: 'executive', label: '🎯 Visão Executiva', visible: true },
   { id: 'team-insights', label: '👥 Insights por Time', visible: true },
   { id: 'team-evolution', label: '📅 Evolução Times', visible: true },
   { id: 'metas', label: '🏁 Metas por Time', visible: true },
@@ -187,8 +189,6 @@ const DEFAULT_TAB_CONFIG = [
   { id: 'retro', label: '🔁 Retrô', visible: true },
   // 🧪 10. Qualidade
   { id: 'qa-tracker', label: '🧪 QA Tracker', visible: true },
-  // 📅 Painel por Time — aba própria, fora dos grupos
-  { id: 'painel-mensal', label: '📅 Painel por Time', visible: true },
 ];
 
 const App = () => {
@@ -301,14 +301,32 @@ const App = () => {
       startDate = workItemFilters.period === 8 ? subDays(now, 7) : subDays(now, workItemFilters.period);
     }
     return { startDate, endDate };
+    // workItems: a cada sync o "agora" do período anda junto, senão o que fechou depois de abrir a aba ficava de fora.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workItemFilters, workItems]);
+
+  // period 0 é "Todos" — mas o Personalizado também grava period 0, e aí o intervalo escolhido tem que valer.
+  const filtraPorData = workItemFilters.period !== 0
+    || (workItemFilters.periodMode === 'custom' && !!workItemFilters.customStartDate && !!workItemFilters.customEndDate);
+
+  // Filtros da barra, menos o período: cada métrica escolhe a própria data (conclusão, movimentação ou abertura).
+  const passaFiltros = useCallback((item: WorkItem) => {
+    if (workItemFilters.teams.length > 0 && !workItemFilters.teams.includes(item.team)) return false;
+    if (workItemFilters.assignedTos.length > 0 && !workItemFilters.assignedTos.includes(item.assignedTo || '')) return false;
+    if (workItemFilters.types.length > 0 && !workItemFilters.types.includes(item.type)) return false;
+    if (workItemFilters.states.length > 0 && !workItemFilters.states.includes(item.state)) return false;
+    if (workItemFilters.clients.length > 0 && !workItemFilters.clients.includes(item.tipoCliente || '')) return false;
+    if (workItemFilters.priorities.length > 0 && !workItemFilters.priorities.includes(String(item.priority || ''))) return false;
+    const itemTags = Array.isArray(item.tags) ? item.tags : (item.tags ? item.tags.split(';').map(t => t.trim()) : []);
+    if (workItemFilters.tags.length > 0 && (!itemTags.length || !itemTags.some(t => workItemFilters.tags.includes(t)))) return false;
+    // Excluir itens com impedimento ou bloqueio ativo
+    if (workItemFilters.excludeImpedimentos && item.impedimento === true) return false;
+    if (workItemFilters.excludeBloqueios && item.bloqueio === true) return false;
+    return true;
   }, [workItemFilters]);
 
   const filteredWorkItems = useMemo(() => {
     const { startDate, endDate } = periodDates;
-    // period 0 é "Todos" — mas o Personalizado também grava period 0, e aí o intervalo escolhido tem que valer.
-    const filtraPorData = workItemFilters.period !== 0
-      || (workItemFilters.periodMode === 'custom' && !!workItemFilters.customStartDate && !!workItemFilters.customEndDate);
-
     return workItems.filter(item => {
       // Usa closedDate para itens concluídos (throughput preciso), changedDate para demais
       const isCompleted = COMPLETED_STATES.includes(item.state);
@@ -316,40 +334,48 @@ const App = () => {
         ? new Date(item.closedDate as string) 
         : new Date(item.changedDate || item.createdDate);
       if (filtraPorData && (itemDate < startDate || itemDate > endDate)) return false;
-      if (workItemFilters.teams.length > 0 && !workItemFilters.teams.includes(item.team)) return false;
-      if (workItemFilters.assignedTos.length > 0 && !workItemFilters.assignedTos.includes(item.assignedTo || '')) return false;
-      if (workItemFilters.types.length > 0 && !workItemFilters.types.includes(item.type)) return false;
-      if (workItemFilters.states.length > 0 && !workItemFilters.states.includes(item.state)) return false;
-      if (workItemFilters.clients.length > 0 && !workItemFilters.clients.includes(item.tipoCliente || '')) return false;
-      if (workItemFilters.priorities.length > 0 && !workItemFilters.priorities.includes(String(item.priority || ''))) return false;
-      const itemTags = Array.isArray(item.tags) ? item.tags : (item.tags ? item.tags.split(';').map(t => t.trim()) : []);
-      if (workItemFilters.tags.length > 0 && (!itemTags.length || !itemTags.some(t => workItemFilters.tags.includes(t)))) return false;
-      // Excluir itens com impedimento ou bloqueio ativo
-      if (workItemFilters.excludeImpedimentos && item.impedimento === true) return false;
-      if (workItemFilters.excludeBloqueios && item.bloqueio === true) return false;
-      return true;
+      return passaFiltros(item);
     });
-  }, [workItems, workItemFilters, periodDates]);
+  }, [workItems, periodDates, filtraPorData, passaFiltros]);
 
   // ── Quick Filter (Filtro Rápido) ──
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('global');
 
-  const quickFilteredWorkItems = useMemo(() => {
-    if (quickFilter === 'global') return filteredWorkItems;
+  // Início do Filtro Rápido; null = Período Global. workItems nas dependências renova o "agora" a cada sync.
+  const quickCutoff = useMemo(() => {
     const now = new Date();
-    let cutoff: Date;
     switch (quickFilter) {
-      case 'weekly': cutoff = subWeeks(now, 1); break;
-      case 'biweekly': cutoff = subWeeks(now, 2); break;
-      case 'monthly': cutoff = subMonths(now, 1); break;
-      default: return filteredWorkItems;
+      case 'weekly': return subWeeks(now, 1);
+      case 'biweekly': return subWeeks(now, 2);
+      case 'monthly': return subMonths(now, 1);
+      default: return null;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quickFilter, workItems]);
+
+  const quickFilteredWorkItems = useMemo(() => {
+    if (!quickCutoff) return filteredWorkItems;
     return filteredWorkItems.filter(item => {
       const d = item.closedDate ? new Date(item.closedDate as string)
         : new Date(item.changedDate || item.createdDate);
-      return d >= cutoff;
+      return d >= quickCutoff;
     });
-  }, [filteredWorkItems, quickFilter]);
+  }, [filteredWorkItems, quickCutoff]);
+
+  // Janela de datas efetiva (Período + Filtro Rápido) pras métricas que contam por outra data. inicio null = Todos.
+  const janela = useMemo(() => {
+    let inicio: Date | null = filtraPorData ? periodDates.startDate : null;
+    if (quickCutoff && (!inicio || quickCutoff > inicio)) inicio = quickCutoff;
+    return { inicio, fim: filtraPorData ? periodDates.endDate : new Date() };
+  }, [filtraPorData, periodDates, quickCutoff]);
+
+  // Bugs contam pela data de abertura, como no Painel por Time: o bug aberto no período e fechado depois dele
+  // continua sendo do período (o filtro por movimentação deixaria ele de fora num mês passado).
+  const criadosNoPeriodo = useMemo(() => workItems.filter(item => {
+    const criado = new Date(item.createdDate);
+    if ((janela.inicio && criado < janela.inicio) || criado > janela.fim) return false;
+    return passaFiltros(item);
+  }), [workItems, janela, passaFiltros]);
 
   // Mesma exclusão de impedimento/bloqueio de filteredWorkItems, mas SEM o resto da barra grande (Equipe,
   // Responsável, Tipo, Status, Prioridade, Tags, Período) — pras abas que escondem essa barra mas têm Time/
@@ -413,7 +439,6 @@ const App = () => {
   };
 
   const { total, completed, inProgress, avgCycleTime, p85CycleTime, comCycleTime } = useMemo(() => calculatePerformanceMetrics(quickFilteredWorkItems), [quickFilteredWorkItems]);
-  const { openBugs, openIssues, avgResolutionTime } = useMemo(() => calculateQualityMetrics(quickFilteredWorkItems), [quickFilteredWorkItems]);
 
   // Comparison with previous period
   const previousPeriodComparison = useMemo(() => {
@@ -604,26 +629,34 @@ const App = () => {
         );
       }
       case 'quality': {
-        const totalQualityItems = quickFilteredWorkItems.length;
-        const bugItems = quickFilteredWorkItems.filter(i => i.type === 'Bug');
-        const issueItems = quickFilteredWorkItems.filter(i => i.type === 'Issue');
-        const defectRate = totalQualityItems > 0 ? Math.round((bugItems.length / totalQualityItems) * 1000) / 10 : 0;
-        const totalDefects = bugItems.length + issueItems.length;
-        const devDetectionRate = totalDefects > 0 ? Math.round((bugItems.length / totalDefects) * 1000) / 10 : 0;
-        const openBugItems = bugItems.filter(i => !COMPLETED_STATES.includes(i.state));
-        const openIssueItems = issueItems.filter(i => !COMPLETED_STATES.includes(i.state));
-        const resolvedQualityItems = [...bugItems, ...issueItems].filter(i => COMPLETED_STATES.includes(i.state) && i.cycleTime != null);
+        // Regras do Painel por Time: Bugs Produção = Issue de cliente do tipo Correção (critério da gestão); Bugs internos =
+        // tipo Bug, o que o QA pega antes de produção (Índice de Retrabalho). Os dois contam pela data de abertura.
+        const bugsProducao = criadosNoPeriodo.filter(bugProducao);
+        const bugsInternos = criadosNoPeriodo.filter(i => i.type === 'Bug');
+        const producaoAbertos = bugsProducao.filter(i => !COMPLETED_STATES.includes(i.state));
+        const internosAbertos = bugsInternos.filter(i => !COMPLETED_STATES.includes(i.state));
+        // MTTR: P85 do Cycle Time dos Bugs Produção resolvidos no período (a regra de CT de todas as abas).
+        const producaoResolvidos = quickFilteredWorkItems.filter(i => bugProducao(i) && COMPLETED_STATES.includes(i.state) && i.cycleTime != null);
+        const mttr = p85(producaoResolvidos.map(i => i.cycleTime as number));
+        const totalBugs = bugsInternos.length + bugsProducao.length;
+        const pegosAntes = totalBugs > 0 ? Math.round((bugsInternos.length / totalBugs) * 1000) / 10 : 0;
         return (
           <>
             <SectionHeader title="Análise de Qualidade" />
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-6 mb-6">
-                <SummaryCard title="Bugs Abertos (Retrabalho)" value={openBugs} onClick={() => setModalData({ title: 'Bugs Abertos', items: openBugItems, color: '#FF5555' })} />
-                <SummaryCard title="Issues em Aberto (Prod.)" value={openIssues} onClick={() => setModalData({ title: 'Issues em Aberto', items: openIssueItems, color: '#FFB86C' })} />
-                <SummaryCard title="MTTR (Res. Média)" value={avgResolutionTime} unit="dias" onClick={() => setModalData({ title: 'Itens usados no MTTR', items: resolvedQualityItems, color: '#47C5FB' })} />
-                <SummaryCard title="Taxa de Defeito" value={`${defectRate}%`} onClick={() => setModalData({ title: 'Bugs (Taxa de Defeito)', items: bugItems, color: '#FF5555' })} />
-                <SummaryCard title="Detecção em Dev" value={`${devDetectionRate}%`} onClick={() => setModalData({ title: 'Bugs + Issues (base da Detecção em Dev)', items: [...bugItems, ...issueItems], color: '#64FFDA' })} />
-                <SummaryCard title="Itens Qualidade Abertos" value={openBugs + openIssues} onClick={() => setModalData({ title: 'Itens de Qualidade Abertos', items: [...openBugItems, ...openIssueItems], color: '#FF79C6' })} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-6 mb-3">
+                <SummaryCard title="Bugs Produção" value={bugsProducao.length} subtitle="abertos no período" onClick={() => setModalData({ title: 'Bugs Produção abertos no período (critério da gestão)', items: bugsProducao, color: '#FF5555' })} />
+                <SummaryCard title="Bugs Produção em aberto" value={producaoAbertos.length} subtitle="dos abertos no período" onClick={() => setModalData({ title: 'Bugs Produção ainda em aberto', items: producaoAbertos, color: '#FFB86C' })} />
+                <SummaryCard title="Bugs internos" value={bugsInternos.length} subtitle="abertos no período" onClick={() => setModalData({ title: 'Bugs internos abertos no período', items: bugsInternos, color: '#FF79C6' })} />
+                <SummaryCard title="Bugs internos em aberto" value={internosAbertos.length} subtitle="dos abertos no período" onClick={() => setModalData({ title: 'Bugs internos ainda em aberto', items: internosAbertos, color: '#FF79C6' })} />
+                <SummaryCard title="MTTR P85" value={mttr ?? '–'} unit="dias" subtitle="Bugs Produção resolvidos" onClick={() => setModalData({ title: 'Bugs Produção resolvidos no período (base do MTTR)', items: producaoResolvidos, color: '#47C5FB' })} />
+                <SummaryCard title="Pegos antes de produção" value={`${pegosAntes}%`} subtitle="bugs internos ÷ todos os bugs" onClick={() => setModalData({ title: 'Bugs internos + Bugs Produção abertos no período', items: [...bugsInternos, ...bugsProducao], color: '#64FFDA' })} />
             </div>
+            <p className="text-ds-text text-xs mb-6">
+              Mesmas regras do Painel por Time. <strong className="text-ds-light-text">Bugs Produção</strong>: Issue de cliente do tipo
+              Correção (critério da gestão), sem as Removed/Disapproved. <strong className="text-ds-light-text">Bugs internos</strong>: tipo Bug,
+              o que o QA pega antes de produção. Os dois contam pela data de abertura. <strong className="text-ds-light-text">MTTR P85</strong>:
+              85% dos Bugs Produção resolvidos no período levaram até esse número de dias desde o início do Doing.
+            </p>
              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
                   <ChartInfoLamp info="Este gráfico compara a quantidade de bugs e issues abertas. Ajuda a entender o perfil dos problemas e priorizar ações corretivas ou preventivas." />
@@ -666,8 +699,8 @@ const App = () => {
                   <ClientItemDistributionChart data={quickFilteredWorkItems} />
                 </div>
                 <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
-                  <ChartInfoLamp info="Exibe o tempo médio de ciclo por cliente, útil para identificar gargalos e oportunidades de melhoria no atendimento." />
-                  <h3 className="text-ds-light-text font-bold text-lg mb-4">Cycle Time Médio por Cliente (Dias)</h3>
+                  <ChartInfoLamp info="P85 do cycle time por cliente: 85% dos itens concluídos do cliente levaram até esse número de dias desde o início do Doing. É a mesma regra do Painel por Time." />
+                  <h3 className="text-ds-light-text font-bold text-lg mb-4">Cycle Time P85 por Cliente (dias)</h3>
                   <ClientCycleTimeChart data={quickFilteredWorkItems} />
                 </div>
                  <div className="col-span-1 lg:col-span-2 bg-ds-navy p-4 rounded-lg border border-ds-border">
@@ -689,18 +722,18 @@ const App = () => {
                   <CumulativeFlowDiagram data={quickFilteredWorkItems} period={workItemFilters.period} />
                 </div>
                 <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
-                  <ChartInfoLamp info="Compara o lead time e o cycle time por time, permitindo identificar equipes mais ágeis e oportunidades de melhoria." />
-                  <h3 className="text-ds-light-text font-bold text-lg mb-4">Lead Time vs. Cycle Time por Time (Dias)</h3>
+                  <ChartInfoLamp info="P85 do lead time (da abertura à conclusão) e do cycle time (do início do Doing à conclusão) das Issues e User Stories concluídas, por time. É a regra do Painel por Time: 85% dos itens levaram até esse número de dias." />
+                  <h3 className="text-ds-light-text font-bold text-lg mb-4">Lead Time vs. Cycle Time por Time (P85, dias)</h3>
                   <LeadVsCycleTimeChart data={quickFilteredWorkItems} />
                 </div>
                 <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
-                  <ChartInfoLamp info="O histograma de vazão semanal mostra a quantidade de entregas por semana, útil para acompanhar a evolução da produtividade." />
+                  <ChartInfoLamp info="Quantas semanas do período tiveram cada faixa de entregas. As semanas sem nenhuma entrega aparecem no 0: são elas que mostram a irregularidade do fluxo." />
                   <h3 className="text-ds-light-text font-bold text-lg mb-4">Vazão Semanal (Histograma)</h3>
-                  <ThroughputHistogram data={quickFilteredWorkItems} />
+                  <ThroughputHistogram data={quickFilteredWorkItems} inicio={janela.inicio} fim={janela.fim} />
                 </div>
             </div>
             {/* Flow Efficiency */}
-            <ChartInfoLamp info="Mostra a eficiência do fluxo por time: do tempo de vida do item, quanto alguém estava de fato trabalhando nele vs. quanto ele ficou parado em fila. Calculado a partir do histórico real de mudança de estado no Azure DevOps." />
+            <ChartInfoLamp info="Fluxo de Eficiência na regra do Painel por Time: em cada Issue ou User Story concluída, tempo trabalhando (Active, Testando QA) ÷ (trabalhando + fila de code review e de QA); o número do time é a média dos itens. Meta de 45% a 50% (Sustentação, 50% a 55%). Vem do histórico real de mudança de estado no Azure DevOps." />
             <FlowEfficiencyChart data={quickFilteredWorkItems} />
           </>
         );
@@ -753,8 +786,8 @@ const App = () => {
                           <TopTagsChart data={quickFilteredWorkItems} />
                         </div>
                         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
-                           <ChartInfoLamp info="Mostra o cycle time médio por tag, ajudando a identificar tipos de trabalho que levam mais tempo para serem concluídos." />
-                           <h3 className="text-ds-light-text font-bold text-lg mb-4">Cycle Time Médio por Tag (Dias)</h3>
+                           <ChartInfoLamp info="P85 do cycle time por tag: 85% dos itens concluídos com a tag levaram até esse número de dias desde o início do Doing. Ajuda a achar tipos de trabalho que demoram mais." />
+                           <h3 className="text-ds-light-text font-bold text-lg mb-4">Cycle Time P85 por Tag (dias)</h3>
                           <CycleTimeByTagChart data={quickFilteredWorkItems} />
                         </div>
                     </div>
@@ -764,7 +797,7 @@ const App = () => {
         return (
             <>
                 {/* Monte Carlo não tem um título simples, então não usamos SectionHeader */}
-                <MonteCarloSimulation data={quickFilteredWorkItems} filters={workItemFilters} />
+                <MonteCarloSimulation data={quickFilteredWorkItems} filters={workItemFilters} inicio={janela.inicio} fim={janela.fim} />
             </>
         );
       case 'item-list':
@@ -862,7 +895,7 @@ const App = () => {
         return (
           <>
             <SectionHeader title="Visão Executiva" />
-            <ExecutiveHomeDashboard data={quickFilteredWorkItems} />
+            <ExecutiveHomeDashboard data={quickFilteredWorkItems} criados={criadosNoPeriodo} />
           </>
         );
       case 'dora':

@@ -3,15 +3,23 @@ import { WorkItem } from '../types';
 import { CHART_COLORS } from '../constants';
 import ChartInfoLamp from './ChartInfoLamp';
 import {
-  ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
+  ResponsiveContainer, BarChart, Bar, LineChart, Line, LabelList,
   XAxis, YAxis, Tooltip, CartesianGrid, Legend, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis
 } from 'recharts';
 import { format, subDays, subMonths, eachWeekOfInterval, endOfWeek, eachMonthOfInterval, endOfMonth, eachYearOfInterval, endOfYear, isWithinInterval, addDays } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { computeTopBottlenecksByTeam } from '../utils/bottleneckTop.ts';
+import { COMPLETED_STATES, IN_PROGRESS_STATES, p85 } from '../utils/metrics.ts';
+import { METAS_PADRAO, TIPOS_FLUXO_CT, bugProducao, faixaDoTime, noThroughputGeral } from '../utils/painelMensal.ts';
 import { EmptyState } from './ChartStates.tsx';
+import AgingItemsCard from './AgingItemsCard.tsx';
 
-interface Props { data: WorkItem[]; }
+// data = itens do período pela data de conclusão/movimentação; criados = itens abertos no período (base dos Bugs,
+// que contam pela data de abertura, como no Painel por Time).
+interface Props { data: WorkItem[]; criados: WorkItem[]; }
+
+// Cycle Time oficial: P85 das Issues e User Stories concluídas, regra do Painel por Time.
+const doCycleTime = (i: WorkItem) => COMPLETED_STATES.includes(i.state) && TIPOS_FLUXO_CT.includes(i.type) && i.cycleTime != null;
 
 interface ModalData {
   title: string;
@@ -68,14 +76,11 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
     </div>
   );
 };
-const COMPLETED_STATES = ['Done', 'Concluído', 'Closed', 'Fechado', 'Finished', 'Resolved', 'Pronto'];
-const IN_PROGRESS_STATES = ['Active', 'Ativo', 'Em Progresso', 'Para Desenvolver', 'Aguardando Code Review', 'Fazendo Code Review', 'Aguardando QA', 'Testando QA'];
-
 const TEAM_COLORS = ['#64FFDA', '#47C5FB', '#F6E05E', '#B794F4', '#F56565', '#ED8936', '#68D391', '#FC8181', '#63B3ED', '#D6BCFA'];
 
 type ThroughputGroupMode = 'weekly' | 'biweekly' | 'monthly' | 'yearly';
 
-const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
+const ExecutiveHomeDashboard: React.FC<Props> = ({ data, criados }) => {
   const [throughputGroupMode, setThroughputGroupMode] = useState<ThroughputGroupMode>('weekly');
   const [modalData, setModalData] = useState<ModalData | null>(null);
 
@@ -157,28 +162,29 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
     );
   };
 
-  // Health Score per team
+  // Health Score por time. Item sem time fica fora do ranking.
   const teamHealth = useMemo(() => {
     const teams: Record<string, WorkItem[]> = {};
     data.forEach(item => {
-      const team = item.team || 'Sem Time';
-      if (!teams[team]) teams[team] = [];
-      teams[team].push(item);
+      if (!item.team || item.team === 'Sem Time') return;
+      (teams[item.team] ??= []).push(item);
     });
 
     return Object.entries(teams).map(([team, items]) => {
       const completed = items.filter(i => COMPLETED_STATES.includes(i.state));
       const inProg = items.filter(i => IN_PROGRESS_STATES.includes(i.state));
       const bugs = items.filter(i => i.type === 'Bug');
-      const withCT = completed.filter(i => i.cycleTime != null);
-      const avgCT = withCT.length > 0 ? withCT.reduce((s, i) => s + (i.cycleTime as number), 0) / withCT.length : 0;
+      const ctP85 = p85(items.filter(doCycleTime).map(i => i.cycleTime as number));
       const throughput = completed.length;
       const wip = inProg.length;
       const bugRate = items.length > 0 ? (bugs.length / items.length) * 100 : 0;
       const completionRate = items.length > 0 ? (completed.length / items.length) * 100 : 0;
 
-      // Health score: throughput (25%) + low CT (25%) + low bug rate (25%) + completion rate (25%)
-      const ctScore = avgCT <= 3 ? 100 : avgCT <= 7 ? 80 : avgCT <= 14 ? 50 : 20;
+      // Health score: throughput (25%) + cycle time (25%) + bugs internos (25%) + conclusão (25%).
+      // Cycle Time: P85 do time contra a meta do Painel (≤ 34 dias; Sustentação ≤ 12). Até a meta = 100; até 1,5× a
+      // meta = 50; acima = 20; time sem Issue/User Story concluída = 50 (neutro).
+      const metaCT = faixaDoTime(METAS_PADRAO.cycle, team).max ?? 34;
+      const ctScore = ctP85 == null ? 50 : ctP85 <= metaCT ? 100 : ctP85 <= metaCT * 1.5 ? 50 : 20;
       const bugScore = bugRate <= 5 ? 100 : bugRate <= 15 ? 70 : bugRate <= 30 ? 40 : 10;
       const completionScore = completionRate >= 80 ? 100 : completionRate >= 60 ? 70 : completionRate >= 40 ? 40 : 10;
       const throughputScore = throughput >= 20 ? 100 : throughput >= 10 ? 70 : throughput >= 5 ? 40 : 10;
@@ -188,34 +194,32 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
         team,
         throughput,
         wip,
-        avgCT: Math.round(avgCT * 10) / 10,
+        ctP85,
         bugRate: Math.round(bugRate * 10) / 10,
         completionRate: Math.round(completionRate * 10) / 10,
-        healthScore,
+        healthScore, ctScore, bugScore, completionScore, throughputScore,
         total: items.length,
         items,
       };
     }).sort((a, b) => b.healthScore - a.healthScore);
   }, [data]);
 
-  // Overall KPIs
+  // KPIs gerais
   const kpis = useMemo(() => {
     const total = data.length;
     const completedItems = data.filter(i => COMPLETED_STATES.includes(i.state));
     const wipItems = data.filter(i => IN_PROGRESS_STATES.includes(i.state));
-    const bugItems = data.filter(i => i.type === 'Bug');
-    const withCT = data.filter(i => COMPLETED_STATES.includes(i.state) && i.cycleTime != null);
-    const avgCT = withCT.length > 0 ? withCT.reduce((s, i) => s + (i.cycleTime as number), 0) / withCT.length : 0;
-    const teams = new Set(data.map(i => i.team)).size;
+    const throughputItems = data.filter(noThroughputGeral);
+    const bugsProducao = criados.filter(bugProducao);
+    const bugsInternos = criados.filter(i => i.type === 'Bug');
+    const ctItems = data.filter(doCycleTime);
     return {
-      total, completed: completedItems.length, wip: wipItems.length, bugs: bugItems.length,
-      completedItems, wipItems, bugItems, ctItems: withCT,
-      avgCT: Math.round(avgCT * 10) / 10,
+      total, completed: completedItems.length, wip: wipItems.length,
+      completedItems, wipItems, throughputItems, bugsProducao, bugsInternos, ctItems,
+      ctP85: p85(ctItems.map(i => i.cycleTime as number)),
       completionRate: total > 0 ? Math.round((completedItems.length / total) * 1000) / 10 : 0,
-      bugRate: total > 0 ? Math.round((bugItems.length / total) * 1000) / 10 : 0,
-      teams,
     };
-  }, [data]);
+  }, [data, criados]);
 
   // Throughput trend (configurable period)
   const throughputTrend = useMemo(() => {
@@ -227,7 +231,7 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
       return weeks.map(weekStart => {
         const wEnd = endOfWeek(weekStart, { weekStartsOn: 1 });
         const completedInWeek = data.filter(item => {
-          if (!COMPLETED_STATES.includes(item.state)) return false;
+          if (!noThroughputGeral(item)) return false;
           const closed = item.closedDate ? new Date(item.closedDate as string) : null;
           return closed && closed >= weekStart && closed <= wEnd;
         });
@@ -246,7 +250,7 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
       }
       return periods.map(({ start, end }) => {
         const completedInPeriod = data.filter(item => {
-          if (!COMPLETED_STATES.includes(item.state)) return false;
+          if (!noThroughputGeral(item)) return false;
           const closed = item.closedDate ? new Date(item.closedDate as string) : null;
           return closed && isWithinInterval(closed, { start, end });
         });
@@ -260,7 +264,7 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
       return months.map(monthStart => {
         const monthEnd = endOfMonth(monthStart);
         const completedInMonth = data.filter(item => {
-          if (!COMPLETED_STATES.includes(item.state)) return false;
+          if (!noThroughputGeral(item)) return false;
           const closed = item.closedDate ? new Date(item.closedDate as string) : null;
           return closed && isWithinInterval(closed, { start: monthStart, end: monthEnd });
         });
@@ -275,7 +279,7 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
       return years.map(yearStart => {
         const yearEnd = endOfYear(yearStart);
         const completedInYear = data.filter(item => {
-          if (!COMPLETED_STATES.includes(item.state)) return false;
+          if (!noThroughputGeral(item)) return false;
           const closed = item.closedDate ? new Date(item.closedDate as string) : null;
           return closed && isWithinInterval(closed, { start: yearStart, end: yearEnd });
         });
@@ -292,24 +296,19 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
       'Product Backlog Item': '#64FFDA', Bug: '#F56565', Task: '#47C5FB',
       'User Story': '#B794F4', Feature: '#F6E05E', Eventuality: '#ED8936', Issue: '#FC8181',
     };
-    return Object.entries(map).map(([type, items]) => ({ type, count: items.length, color: colors[type] || '#8892B0', items })).sort((a, b) => b.count - a.count);
+    return Object.entries(map)
+      .map(([type, items]) => ({ type, count: items.length, pct: Math.round((items.length / data.length) * 100), color: colors[type] || '#8892B0', items }))
+      .sort((a, b) => b.count - a.count);
   }, [data]);
 
-  // Radar data for top 5 teams
+  // Radar dos 5 primeiros: cada eixo é a nota (0–100) que entra no Health Score, então todos têm a mesma escala.
   const radarData = useMemo(() => {
     const top5 = teamHealth.slice(0, 5);
-    const metrics = ['Health Score', 'Throughput', 'Cycle Time', 'Bug Rate', 'Completion %'];
-    return metrics.map(metric => {
-      const entry: Record<string, any> = { metric };
-      top5.forEach(t => {
-        if (metric === 'Health Score') entry[t.team] = t.healthScore;
-        else if (metric === 'Throughput') entry[t.team] = Math.min(t.throughput, 100);
-        else if (metric === 'Cycle Time') entry[t.team] = Math.max(0, 100 - t.avgCT * 5);
-        else if (metric === 'Bug Rate') entry[t.team] = Math.max(0, 100 - t.bugRate * 2);
-        else if (metric === 'Completion %') entry[t.team] = t.completionRate;
-      });
-      return entry;
-    });
+    const eixos: [string, (t: typeof teamHealth[number]) => number][] = [
+      ['Health Score', t => t.healthScore], ['Throughput', t => t.throughputScore], ['Cycle Time P85', t => t.ctScore],
+      ['Bugs internos', t => t.bugScore], ['Conclusão', t => t.completionScore],
+    ];
+    return eixos.map(([metric, nota]) => ({ metric, ...Object.fromEntries(top5.map(t => [t.team, nota(t)])) }));
   }, [teamHealth]);
 
   const top5Teams = teamHealth.slice(0, 5);
@@ -320,36 +319,42 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
       {/* Executive KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-4">
         {[
-          { label: 'Total de Itens', value: kpis.total, color: 'text-ds-light-text', items: data, modalColor: '#8892B0' },
-          { label: 'Concluídos', value: kpis.completed, color: 'text-ds-green', items: kpis.completedItems, modalColor: '#64FFDA' },
-          { label: 'Em Progresso', value: kpis.wip, color: 'text-blue-400', items: kpis.wipItems, modalColor: '#47C5FB' },
-          { label: 'Bugs', value: kpis.bugs, color: 'text-red-400', items: kpis.bugItems, modalColor: '#F56565' },
-          { label: 'Cycle Time', value: `${kpis.avgCT}d`, color: 'text-yellow-400', items: kpis.ctItems, modalColor: '#F6E05E' },
-          { label: 'Conclusão', value: `${kpis.completionRate}%`, color: kpis.completionRate >= 60 ? 'text-green-400' : 'text-orange-400', items: kpis.completedItems, modalColor: '#64FFDA' },
-          { label: 'Bug Rate', value: `${kpis.bugRate}%`, color: kpis.bugRate <= 15 ? 'text-green-400' : 'text-red-400', items: kpis.bugItems, modalColor: '#F56565' },
-          { label: 'Times', value: kpis.teams, color: 'text-ds-light-text', items: null, modalColor: '#8892B0' },
-        ].map((kpi, i) => (
-          <div
-            key={i}
-            className={`bg-ds-navy p-3 rounded-lg border border-ds-border text-center ${kpi.items ? 'cursor-pointer hover:border-ds-green transition-colors' : ''}`}
-            onClick={() => kpi.items && setModalData({ title: kpi.label, items: kpi.items, color: kpi.modalColor })}
+          { label: 'Total de Itens', value: kpis.total, color: 'text-ds-light-text', items: data, modalColor: '#8892B0', info: 'Itens do período (concluídos pela data de conclusão, os outros pela última movimentação).' },
+          { label: 'Concluídos', value: kpis.completed, color: 'text-ds-green', items: kpis.completedItems, modalColor: '#64FFDA', info: 'Todos os tipos, inclusive Task e Bug.' },
+          { label: 'Throughput geral', value: kpis.throughputItems.length, color: 'text-ds-green', items: kpis.throughputItems, modalColor: '#64FFDA', info: 'Issue, User Story e Eventuality concluídas pelos times do departamento (Sustentação, Franquia, Tático, Wakanda e Boltz).' },
+          { label: 'Em Progresso', value: kpis.wip, color: 'text-blue-400', items: kpis.wipItems, modalColor: '#47C5FB', info: 'Itens no Doing: Active, code review, Aguardando QA e Testando QA.' },
+          { label: 'Cycle Time P85', value: kpis.ctP85 != null ? `${kpis.ctP85}d` : '–', color: 'text-yellow-400', items: kpis.ctItems, modalColor: '#F6E05E', info: 'Regra do Painel por Time: 85% das Issues e User Stories concluídas levaram até esse número de dias corridos desde o início do Doing.' },
+          { label: 'Bugs Produção', value: kpis.bugsProducao.length, color: 'text-red-400', items: kpis.bugsProducao, modalColor: '#F56565', info: 'Critério da gestão: Issue de cliente do tipo Correção, aberta no período.' },
+          { label: 'Bugs internos', value: kpis.bugsInternos.length, color: 'text-orange-400', items: kpis.bugsInternos, modalColor: '#ED8936', info: 'Tipo Bug aberto no período: o que o QA pegou antes de produção (Índice de Retrabalho do Painel).' },
+          { label: 'Conclusão', value: `${kpis.completionRate}%`, color: kpis.completionRate >= 60 ? 'text-green-400' : 'text-orange-400', items: kpis.completedItems, modalColor: '#64FFDA', info: 'Concluídos ÷ total de itens do período.' },
+        ].map(kpi => (
+          <button
+            type="button"
+            key={kpi.label}
+            title={kpi.info}
+            className="bg-ds-navy p-3 rounded-lg border border-ds-border text-center cursor-pointer hover:border-ds-green transition-colors"
+            onClick={() => setModalData({ title: kpi.label, items: kpi.items, color: kpi.modalColor })}
           >
             <p className="text-ds-text text-xs">{kpi.label}</p>
             <p className={`text-xl font-bold ${kpi.color}`}>{kpi.value}</p>
-          </div>
+          </button>
         ))}
       </div>
+      <p className="text-ds-text text-xs -mt-3">
+        Mesmas regras do Painel por Time: Cycle Time P85 de Issue e User Story; Bugs Produção no critério da gestão e Bugs internos
+        pela data de abertura. Passe o mouse num número para ver a regra; clique para ver os itens.
+      </p>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Throughput Trend */}
         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
-          <h3 className="text-ds-light-text font-bold text-lg mb-4">📈 Throughput
+          <h3 className="text-ds-light-text font-bold text-lg mb-4">📈 Throughput geral
             {throughputGroupMode === 'weekly' && ' Semanal'}
             {throughputGroupMode === 'biweekly' && ' Quinzenal'}
             {throughputGroupMode === 'monthly' && ' Mensal'}
             {throughputGroupMode === 'yearly' && ' Anual'}
           </h3>
-          <ChartInfoLamp info="Tendência de itens concluídos no período selecionado. Permite identificar aceleração ou desaceleração das entregas." />
+          <ChartInfoLamp info="Throughput geral: Issue, User Story e Eventuality concluídas pelos times do departamento (Sustentação, Franquia, Tático, Wakanda e Boltz). Mostra aceleração ou desaceleração das entregas." />
           <div className="flex items-center gap-2 mb-4">
             {[
               { value: 'weekly' as ThroughputGroupMode, label: 'Semanal' },
@@ -379,7 +384,7 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
               <XAxis dataKey="period" stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} />
               <YAxis stroke={CHART_COLORS.text} />
               <Tooltip contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }} labelStyle={{ color: '#64ffda', fontWeight: 'bold' }} itemStyle={{ color: '#e6f1ff' }} />
-              <Line type="monotone" dataKey="throughput" name="Itens Concluídos" stroke="#64FFDA" strokeWidth={2} dot={{ r: 4 }} />
+              <Line type="monotone" dataKey="throughput" name="Throughput geral" stroke="#64FFDA" strokeWidth={2} dot={{ r: 4 }} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -387,17 +392,18 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
         {/* Type Distribution */}
         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
           <h3 className="text-ds-light-text font-bold text-lg mb-4">📦 Distribuição por Tipo</h3>
-          <ChartInfoLamp info="Distribuição dos work items por tipo (PBI, Bug, Issue, Task, etc.). Mostra o perfil das demandas do período. Clique numa fatia pra ver os itens." />
-          <ResponsiveContainer width="100%" height={250}>
-            <PieChart>
-              <Pie data={typeDistribution} dataKey="count" nameKey="type" cx="50%" cy="50%" outerRadius={90}
-                cursor="pointer"
-                onClick={(entry: any) => setModalData({ title: `Itens do tipo ${entry.type}`, items: entry.items, color: entry.color })}
-                label={({ type, percent }) => `${type} ${(percent * 100).toFixed(0)}%`}>
-                {typeDistribution.map((entry, i) => <Cell key={i} fill={entry.color} />)}
-              </Pie>
-              <Tooltip contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }} labelStyle={{ color: '#64ffda', fontWeight: 'bold' }} itemStyle={{ color: '#e6f1ff' }} />
-            </PieChart>
+          <ChartInfoLamp info="Quantos itens do período há de cada tipo, do mais comum ao menos comum. Mostra o perfil das demandas. Clique numa barra pra ver os itens." />
+          <ResponsiveContainer width="100%" height={Math.max(250, typeDistribution.length * 28)}>
+            <BarChart data={typeDistribution} layout="vertical" margin={{ left: 10, right: 60 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} horizontal={false} />
+              <XAxis type="number" stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} allowDecimals={false} />
+              <YAxis type="category" dataKey="type" stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} width={130} />
+              <Tooltip cursor={{ fill: 'rgba(100, 255, 218, 0.06)' }} formatter={(v: number, _n: string, p: any) => [`${v} itens (${p.payload.pct}%)`, 'Itens']} contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }} labelStyle={{ color: '#64ffda', fontWeight: 'bold' }} itemStyle={{ color: '#e6f1ff' }} />
+              <Bar dataKey="count" fill="#47C5FB" radius={[0, 4, 4, 0]} cursor="pointer"
+                onClick={(entry: any) => setModalData({ title: `Itens do tipo ${entry.type}`, items: entry.items, color: entry.color })}>
+                <LabelList dataKey="pct" position="right" formatter={(v: number) => `${v}%`} fill="#e6f1ff" fontSize={11} />
+              </Bar>
+            </BarChart>
           </ResponsiveContainer>
         </div>
       </div>
@@ -406,7 +412,7 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
       {top5Teams.length > 1 && (
         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
           <h3 className="text-ds-light-text font-bold text-lg mb-4">🎯 Radar de Saúde − Top {top5Teams.length} Times</h3>
-          <ChartInfoLamp info="Radar comparativo dos melhores times em 5 dimensões: Health Score, Throughput, Cycle Time, Bug Rate e Conclusão. Permite comparar forças e fraquezas." />
+          <ChartInfoLamp info="Os 5 times com maior Health Score, nas notas de 0 a 100 que compõem o Health Score: throughput, Cycle Time P85 contra a meta do Painel, bugs internos e conclusão. Mais longe do centro = melhor." />
           <ResponsiveContainer width="100%" height={400}>
             <RadarChart data={radarData}>
               <PolarGrid stroke={CHART_COLORS.grid} />
@@ -497,7 +503,7 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
       {/* Team Health Table */}
       <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
         <h3 className="text-ds-light-text font-bold text-lg mb-4">🏥 Health Score por Time</h3>
-        <ChartInfoLamp info="Health Score é composto por 4 indicadores (25% cada): throughput, cycle time, bug rate e taxa de conclusão. Quanto maior, mais saudável o time." />
+        <ChartInfoLamp info="Health Score: média de 4 notas (25% cada) — throughput; Cycle Time P85 contra a meta do Painel (até a meta = 100, até 1,5× = 50); % de bugs internos nos itens do time; taxa de conclusão. Quanto maior, mais saudável o time. Itens sem time ficam fora." />
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left text-ds-text">
             <thead className="text-xs text-ds-light-text uppercase bg-ds-navy/50">
@@ -506,8 +512,8 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
                 <th className="px-4 py-3">Health</th>
                 <th className="px-4 py-3">Throughput</th>
                 <th className="px-4 py-3">WIP</th>
-                <th className="px-4 py-3">CT Médio</th>
-                <th className="px-4 py-3">Bug Rate</th>
+                <th className="px-4 py-3">CT P85</th>
+                <th className="px-4 py-3">% Bugs internos</th>
                 <th className="px-4 py-3">Conclusão</th>
                 <th className="px-4 py-3">Total</th>
               </tr>
@@ -535,7 +541,7 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
                   </td>
                   <td className="px-4 py-3 text-ds-green font-semibold">{team.throughput}</td>
                   <td className="px-4 py-3">{team.wip}</td>
-                  <td className="px-4 py-3">{team.avgCT}d</td>
+                  <td className="px-4 py-3">{team.ctP85 != null ? `${team.ctP85}d` : '–'}</td>
                   <td className="px-4 py-3"><span className={team.bugRate <= 15 ? 'text-green-400' : 'text-red-400'}>{team.bugRate}%</span></td>
                   <td className="px-4 py-3"><span className={team.completionRate >= 60 ? 'text-green-400' : 'text-orange-400'}>{team.completionRate}%</span></td>
                   <td className="px-4 py-3">{team.total}</td>
@@ -544,6 +550,12 @@ const ExecutiveHomeDashboard: React.FC<Props> = ({ data }) => {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Itens envelhecendo (veio da Performance Geral) */}
+      <div>
+        <ChartInfoLamp info="Itens em andamento há mais tempo, para achar trabalho parado que precisa de atenção ou repriorização." />
+        <AgingItemsCard workItems={data} />
       </div>
     </div>
   );

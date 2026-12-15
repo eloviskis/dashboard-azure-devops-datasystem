@@ -16,7 +16,8 @@ interface SidebarProps {
 // Mesma organização temática que já existia como comentários em DEFAULT_TAB_CONFIG (App.tsx) —
 // só um mapa estático de exibição, não persiste em lugar nenhum (tabsConfig continua {id,label,visible}).
 const TAB_GROUPS: { label: string; ids: string[] }[] = [
-  { label: 'Camada Executiva', ids: ['performance', 'executive', 'team-insights', 'team-evolution', 'metas', 'sla'] },
+  { label: 'Gestão', ids: ['painel-mensal', 'executive'] },
+  { label: 'Camada Executiva', ids: ['performance', 'team-insights', 'team-evolution', 'metas', 'sla'] },
   { label: 'Fluxo e Entregas', ids: ['kanban', 'cycle-analytics', 'detailed-throughput', 'po-analysis', 'backlog', 'montecarlo'] },
   { label: 'Riscos e Bloqueios', ids: ['bottlenecks', 'impedimentos'] },
   { label: 'Qualidade e Engenharia', ids: ['quality', 'rootcause', 'period-comparison', 'pull-requests', 'dora', 'tags'] },
@@ -26,7 +27,6 @@ const TAB_GROUPS: { label: string; ids: string[] }[] = [
   { label: 'Gestão do Time', ids: ['fluxo-dev-qa', 'devtracker'] },
   { label: 'Governança Ágil', ids: ['rituals', 'retro'] },
   { label: 'Qualidade', ids: ['qa-tracker'] },
-  { label: 'Painel por Time', ids: ['painel-mensal'] },
 ];
 
 const COLLAPSED_KEY = 'sidebar-collapsed';

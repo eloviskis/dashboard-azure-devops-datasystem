@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell, ReferenceLine, LabelList } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell, ReferenceArea, LabelList } from 'recharts';
 import { WorkItem } from '../types';
 import { CHART_COLORS } from '../constants';
 import { computeFlowEfficiency, splitItemTime, StatusBucket } from '../utils/flowEfficiency';
+import { METAS_PADRAO, faixaDoTime } from '../utils/painelMensal';
 
 interface FlowEfficiencyChartProps {
   data: WorkItem[];
@@ -48,7 +49,7 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
         <div className="p-3 bg-ds-navy border-b border-ds-border">
           <p className="text-ds-text text-xs">
             {data.metric
-              ? <>ℹ️ Ordenados por quem mais pesou em <strong className="text-ds-light-text">{data.metric === 'active' ? 'tempo trabalhando' : 'tempo esperando'}</strong>.
+              ? <>ℹ️ Ordenados por quem mais pesou em <strong className="text-ds-light-text">{data.metric === 'active' ? 'tempo trabalhando' : 'tempo em fila'}</strong>.
                   O gráfico soma tempo, não itens — todo item tem os dois lados, então o mesmo item aparece nas duas listas com pesos diferentes.</>
               : 'ℹ️ Esta lista mostra os itens concluídos do time.'}
           </p>
@@ -56,7 +57,7 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
         <div className="p-4 overflow-y-auto flex-1">
           <div className="text-ds-text mb-3 text-sm">
             Total: <span className="font-bold text-white">{data.items.length}</span> itens
-            {data.metric && <> · <span className="font-bold text-white">{d1(totalDays)}</span> dias {data.metric === 'active' ? 'trabalhando' : 'esperando'} somados</>}
+            {data.metric && <> · <span className="font-bold text-white">{d1(totalDays)}</span> dias {data.metric === 'active' ? 'trabalhando' : 'em fila'} somados</>}
             {rows.length > shown.length && <> · mostrando os <span className="font-bold text-white">{shown.length}</span> que mais pesaram</>}
           </div>
           {shown.length === 0 ? (
@@ -87,7 +88,7 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
                         </div>
                         <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] mt-1">
                           <span className={data.metric === 'active' ? 'text-ds-green font-bold' : 'text-ds-green/70'}>🟢 {d1(t.activeDays)}d trabalhando</span>
-                          <span className={data.metric === 'wait' ? 'text-red-400 font-bold' : 'text-red-400/70'}>🔴 {d1(t.waitDays)}d esperando</span>
+                          <span className={data.metric === 'wait' ? 'text-red-400 font-bold' : 'text-red-400/70'}>🔴 {d1(t.waitDays)}d em fila</span>
                           <span className="text-ds-text">{t.efficiency}% de eficiência</span>
                           {t.topWaitStatus && <span className="text-ds-text/70">⏳ maior fila: {t.topWaitStatus} ({d1(t.topWaitDays)}d)</span>}
                         </div>
@@ -107,14 +108,16 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
   );
 };
 
-// Verde acima da meta, amarelo na faixa típica de mercado, vermelho abaixo dela.
-const efficiencyColor = (pct: number) => pct >= 40 ? 'text-green-400' : pct >= 20 ? 'text-yellow-400' : 'text-red-400';
-const efficiencyLabel = (pct: number) => pct >= 40 ? '🚀 Excelente' : pct >= 20 ? '⚠️ Atenção' : '🔴 Crítico';
+// Meta do Painel por Time: 45–50% (Sustentação 50–55%). Verde a partir do mínimo, vermelho abaixo dele.
+// ponytail: usa as metas padrão; se o admin mudar as metas no Painel, este gráfico só acompanha quando ler as salvas.
+const minimoDaMeta = (team?: string) => faixaDoTime(METAS_PADRAO.fluxo, team ?? '').min ?? 45;
+const efficiencyColor = (pct: number, team?: string) => pct >= minimoDaMeta(team) ? 'text-green-400' : 'text-red-400';
+const efficiencyLabel = (pct: number, team?: string) => pct >= minimoDaMeta(team) ? '✅ Na meta' : '🔻 Abaixo da meta';
 
 const BUCKET_STYLE: Record<StatusBucket, { title: string; chip: string }> = {
   active: { title: '🟢 Conta como trabalho ativo', chip: 'bg-ds-green/15 text-ds-green border-ds-green/30' },
-  wait: { title: '🔴 Conta como espera', chip: 'bg-red-500/15 text-red-300 border-red-500/30' },
-  excluded: { title: '⚪ Fora da conta (pós-entrega)', chip: 'bg-ds-border/40 text-ds-text border-ds-border' },
+  wait: { title: '🔴 Conta como fila', chip: 'bg-red-500/15 text-red-300 border-red-500/30' },
+  excluded: { title: '⚪ Fora da conta (To Do, backlog e pós-entrega)', chip: 'bg-ds-border/40 text-ds-text border-ds-border' },
 };
 
 const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
@@ -129,8 +132,8 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
   if (analysis.teams.length === 0) {
     return (
       <div className="bg-ds-navy p-4 rounded-lg border border-ds-border text-center text-ds-text py-8">
-        Sem dados suficientes para calcular Flow Efficiency. São necessários itens concluídos com histórico de status
-        e pelo menos 3 itens por time.
+        Sem dados suficientes para calcular Flow Efficiency. São necessárias Issues ou User Stories concluídas com
+        histórico de status e pelo menos 3 itens por time.
       </div>
     );
   }
@@ -140,12 +143,12 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
     setModalData({ title: `Itens concluídos — ${team}`, items: t?.items || [], color: '#64FFDA' });
   };
 
-  // Um dos lados (trabalhando/esperando): mesma lista de itens, ordenada pelo lado escolhido.
+  // Um dos lados (trabalhando/em fila): mesma lista de itens, ordenada pelo lado escolhido.
   const openMetricModal = (metric: 'active' | 'wait', label: string, items: WorkItem[], efficiency: number) => {
     setModalData({
       title: metric === 'active'
         ? `🟢 Tempo trabalhando (${efficiency}%) — ${label}`
-        : `🔴 Tempo esperando (${100 - efficiency}%) — ${label}`,
+        : `🔴 Tempo em fila (${Math.round((100 - efficiency) * 10) / 10}%) — ${label}`,
       items,
       color: metric === 'active' ? '#64FFDA' : '#F56565',
       metric,
@@ -163,8 +166,8 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
     return (
       <div className="chart-tooltip">
         <p className="chart-tooltip-title">{d.team}</p>
-        <p className={efficiencyColor(d.efficiency)}><strong>{d.efficiency}% de eficiência</strong></p>
-        <p>🟢 {d.activeDays}d trabalhando · 🔴 {d.waitDays}d esperando <span className="chart-tooltip-subtle">(média por item)</span></p>
+        <p className={efficiencyColor(d.efficiency, d.team)}><strong>{d.efficiency}% de eficiência</strong></p>
+        <p>🟢 {d.activeDays}d trabalhando · 🔴 {d.waitDays}d em fila <span className="chart-tooltip-subtle">(média por item)</span></p>
         {d.topWaitStatus && <p>⏳ Maior fila: <strong>{d.topWaitStatus}</strong> ({d.topWaitDays}d por item)</p>}
         <p className="chart-tooltip-subtle">{d.count} itens concluídos — clique na parte verde ou vermelha para ver os itens de cada lado</p>
       </div>
@@ -189,15 +192,16 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
           <div className="text-xs text-ds-text space-y-1.5">
             <p className="text-ds-light-text font-bold text-sm">💡 O que este gráfico mostra</p>
             <p>
-              De todo o tempo que um item levou até ser entregue, <strong className="text-ds-green">quanto dele alguém
-              estava de fato trabalhando nele</strong> — o resto foi item parado em fila esperando alguém pegar.
+              Mesma regra do <strong className="text-ds-light-text">Painel por Time</strong> (planilha da gestão): do tempo
+              que a Issue ou User Story passou no Doing, <strong className="text-ds-green">quanto foi trabalho</strong>
+              (Active, Testando QA) e quanto foi fila (aguardando ou fazendo code review, Aguardando QA).
             </p>
             <p className="text-ds-light-text">
-              Conta: <code className="text-ds-green">tempo ativo ÷ (tempo ativo + tempo em espera)</code>
+              Conta: <code className="text-ds-green">ativo ÷ (ativo + fila)</code> em cada item; o número do time é a média dos itens.
             </p>
             <p>
-              <strong className="text-ds-light-text">Como ler:</strong> acima de 40% é ótimo · 15% a 25% é o típico do
-              mercado · abaixo de 20% significa que o item passa a maior parte da vida esperando, não sendo trabalhado.
+              <strong className="text-ds-light-text">Meta:</strong> entre 45% e 50% (Sustentação, entre 50% e 55%). New, Para
+              desenvolver e o pós-entrega não entram na conta.
             </p>
             <p className="text-ds-text/80">
               <strong>De onde vêm os dados:</strong> do histórico real de mudança de estado de cada item no Azure DevOps
@@ -219,8 +223,7 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
               )
             ))}
             <p className="text-ds-text/70 text-[10px] pt-1">
-              Status vindos dos itens do período. "Pós-entrega" é o tempo que o item passa já entregue esperando
-              fechamento formal — não pesa contra o time.
+              Status vindos dos itens do período. Só Issue e User Story concluídas entram, como no Painel por Time.
             </p>
           </div>
         </div>
@@ -250,8 +253,8 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
           })}
         >
           <p className="text-ds-text text-xs">Flow Efficiency — {headline.team}</p>
-          <p className={`text-3xl font-bold ${efficiencyColor(headline.efficiency)}`}>{headline.efficiency}%</p>
-          <p className="text-ds-text text-xs mt-1">{efficiencyLabel(headline.efficiency)}</p>
+          <p className={`text-3xl font-bold ${efficiencyColor(headline.efficiency, focus?.team)}`}>{headline.efficiency}%</p>
+          <p className="text-ds-text text-xs mt-1">{efficiencyLabel(headline.efficiency, focus?.team)}</p>
         </div>
         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border text-center">
           <p className="text-ds-text text-xs">Média por item — clique para ver os itens</p>
@@ -267,9 +270,9 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
             <button
               onClick={() => openSideModal('wait')}
               className="text-red-400 hover:underline"
-              title="Ver os itens que mais pesaram no tempo esperando"
+              title="Ver os itens que mais pesaram no tempo em fila"
             >
-              {headline.waitDays}d esperando
+              {headline.waitDays}d em fila
             </button>
           </p>
           <p className="text-ds-text text-xs mt-1">{headline.count} itens concluídos</p>
@@ -286,7 +289,7 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
       <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
         <h3 className="text-ds-light-text font-bold text-lg mb-1">Flow Efficiency por Time</h3>
         <p className="text-ds-text text-xs mb-4">
-          Cada barra é 100% do tempo de vida dos itens do time: a parte verde é a eficiência.
+          Cada barra é a média dos itens do time: a parte verde é a eficiência, a vermelha é a fila. A faixa amarela é a meta (45–50%).
           Clique na <strong className="text-ds-green">parte verde</strong> ou na <strong className="text-red-400">vermelha</strong> para ver
           quais itens mais pesaram naquele lado.
         </p>
@@ -300,11 +303,11 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
             <Bar dataKey="efficiency" name="Trabalhando (%)" stackId="a" fill="#64FFDA" cursor="pointer" onClick={(d: any) => handleSegmentClick(d.team, 'active')}>
               {analysis.teams.map(t => <Cell key={t.team} fillOpacity={dim(t.team)} />)}
             </Bar>
-            <Bar dataKey="waitPct" name="Esperando (%)" stackId="a" fill="#F56565" radius={[0, 4, 4, 0]} cursor="pointer" onClick={(d: any) => handleSegmentClick(d.team, 'wait')}>
+            <Bar dataKey="waitPct" name="Em fila (%)" stackId="a" fill="#F56565" radius={[0, 4, 4, 0]} cursor="pointer" onClick={(d: any) => handleSegmentClick(d.team, 'wait')}>
               {analysis.teams.map(t => <Cell key={t.team} fillOpacity={dim(t.team) * 0.55} />)}
               <LabelList dataKey="efficiency" position="right" formatter={(v: any) => `${v}%`} fill="#e6f1ff" fontSize={11} fontWeight="bold" />
             </Bar>
-            <ReferenceLine x={40} stroke="#F6E05E" strokeDasharray="4 4" label={{ value: 'Meta 40%', position: 'top', fill: '#F6E05E', fontSize: 10 }} />
+            <ReferenceArea x1={45} x2={50} fill="#F6E05E" fillOpacity={0.12} stroke="#F6E05E" strokeDasharray="4 4" label={{ value: 'Meta 45–50%', position: 'top', fill: '#F6E05E', fontSize: 10 }} />
           </BarChart>
         </ResponsiveContainer>
 
@@ -317,7 +320,7 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
               onClick={() => handleTeamClick(t.team)}
             >
               <span className="text-ds-text">{idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : ''} {t.team}</span>
-              <p className={`text-lg font-bold ${efficiencyColor(t.efficiency)}`}>{t.efficiency}%</p>
+              <p className={`text-lg font-bold ${efficiencyColor(t.efficiency, t.team)}`}>{t.efficiency}%</p>
               <p className="text-ds-text">{t.count} itens</p>
               <p className="flex justify-center gap-2 mt-1">
                 <button
@@ -328,7 +331,7 @@ const FlowEfficiencyChart: React.FC<FlowEfficiencyChartProps> = ({ data }) => {
                 <button
                   onClick={e => { e.stopPropagation(); handleSegmentClick(t.team, 'wait'); }}
                   className="text-red-400 hover:underline"
-                  title={`Itens que mais pesaram nos ${t.waitDays}d esperando`}
+                  title={`Itens que mais pesaram nos ${t.waitDays}d em fila`}
                 >🔴 {t.waitDays}d</button>
               </p>
               {t.topWaitStatus && <p className="text-ds-text/70 text-[10px] truncate" title={`Maior fila: ${t.topWaitStatus}`}>⏳ {t.topWaitStatus}</p>}

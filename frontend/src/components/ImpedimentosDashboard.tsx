@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { WorkItem } from '../types';
 import ChartInfoLamp from './ChartInfoLamp';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, PieChart, Pie, Legend } from 'recharts';
+import { COMPLETED_STATES, estaImpedido } from '../utils/metrics';
 
 interface Props {
   data: WorkItem[];
@@ -14,7 +15,6 @@ interface ModalData {
 }
 
 const COLORS = ['#F6416C', '#FF9800', '#FFD600', '#00B8A9', '#1E88E5', '#8E24AA', '#43A047', '#FDD835', '#00C853', '#FF6F00'];
-const COMPLETED_STATES = ['Done', 'Concluído', 'Closed', 'Fechado', 'Finished', 'Resolved', 'Pronto'];
 
 // URL base do Azure DevOps
 const AZURE_DEVOPS_BASE_URL = 'https://dev.azure.com/datasystemsoftwares/USE/_workitems/edit';
@@ -178,19 +178,10 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
 const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
   const [modalData, setModalData] = useState<ModalData | null>(null);
 
-  // Filtra itens com tag [IMPEDIMENTO] ou com o campo dedicado item.impedimento marcado
+  // Campo Impedimento ou tag [IMPEDIMENTO], só item aberto: a mesma regra da Evolução dos Times (estaImpedido).
+  // Item fechado fica fora porque o campo Custom.Impedimento do Azure continua true depois do fechamento.
   const impedimentos = useMemo(() => {
-    return data.filter(item => {
-      // Item já concluído/fechado não está "atualmente" impedido. O campo Custom.Impedimento do
-      // Azure DevOps pode ficar marcado como true mesmo depois de fechado — inclusive em tipos de
-      // item (ex: "Análise") cujo formulário nem exibe esse campo, então ninguém tem como desmarcar.
-      // Confirmado direto na API do Azure: valor antigo que sobrevive ao fechamento, não um bloqueio real.
-      if (COMPLETED_STATES.includes(item.state)) return false;
-      if (item.impedimento === true) return true;
-      if (!item.tags) return false;
-      const tagsStr = Array.isArray(item.tags) ? item.tags.join(';') : item.tags;
-      return tagsStr.toUpperCase().includes('IMPEDIMENTO');
-    }).map(item => {
+    return data.filter(estaImpedido).map(item => {
       // daysStopped = dias impedido: desde a data em que entrou no impedimento (histórico do Azure DevOps, ver
       // backend/services/impedimentoDesde.js). Sem a data ainda (antes da 1ª sync), cai na última atualização.
       const ultimaAtualizacao = (item.changedDate || item.createdDate || '').toString();
@@ -207,7 +198,8 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
     const times = new Map<string, WorkItem[]>();
     
     impedimentos.forEach(item => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // sem time fica no total, mas não é um "time afetado" no gráfico
       if (!times.has(team)) {
         times.set(team, []);
       }

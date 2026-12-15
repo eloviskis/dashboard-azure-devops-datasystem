@@ -68,12 +68,13 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
   );
 };
 
-// Colunas do workflow na ordem correta (de baixo pra cima no CFD)
+// Colunas do workflow na ordem correta (de baixo pra cima no CFD). Comparação sem diferenciar maiúsculas: o Azure grava
+// 'Para desenvolver' e 'Aguardando code review'. Testing/CodeReview são as colunas de Boltz e Tático.
 const WORKFLOW_COLUMNS = [
   { key: 'Done', label: 'Concluído', color: '#64FFDA', states: ['Done', 'Concluído', 'Closed', 'Fechado', 'Finished', 'Resolved', 'Pronto'] },
-  { key: 'TestandoQA', label: 'Testando QA', color: '#805ad5', states: ['Testando QA'] },
+  { key: 'TestandoQA', label: 'Testando QA', color: '#805ad5', states: ['Testando QA', 'Testing'] },
   { key: 'AguardandoQA', label: 'Aguardando QA', color: '#9f7aea', states: ['Aguardando QA'] },
-  { key: 'FazendoCR', label: 'Fazendo Code Review', color: '#dd6b20', states: ['Fazendo Code Review'] },
+  { key: 'FazendoCR', label: 'Fazendo Code Review', color: '#dd6b20', states: ['Fazendo Code Review', 'CodeReview'] },
   { key: 'AguardandoCR', label: 'Aguardando Code Review', color: '#ed8936', states: ['Aguardando Code Review'] },
   { key: 'Active', label: 'Active / Desenvolvendo', color: '#4299e1', states: ['Active', 'Ativo'] },
   { key: 'ParaDesenvolver', label: 'Para Desenvolver', color: '#f6e05e', states: ['Para Desenvolver'] },
@@ -110,7 +111,7 @@ const CumulativeFlowDiagram: React.FC<CumulativeFlowDiagramProps> = ({ data, per
       );
 
       WORKFLOW_COLUMNS.slice(1).forEach(col => {
-        const colItems = openItems.filter(item => col.states.some(s => item.state === s));
+        const colItems = openItems.filter(item => col.states.some(s => s.toLowerCase() === item.state?.toLowerCase()));
         entry[col.label] = colItems.length;
         allItemsThatDay.push(...colItems);
       });

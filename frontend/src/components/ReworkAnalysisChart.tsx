@@ -3,6 +3,8 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { WorkItem } from '../types';
 import { CHART_COLORS } from '../constants';
 import { getPeriodBuckets, PeriodGroupMode, PERIOD_GROUP_MODE_OPTIONS } from '../utils/periodGrouping';
+import { p85 } from '../utils/metrics';
+import { bugProducao } from '../utils/painelMensal';
 
 interface ReworkAnalysisChartProps {
   data: WorkItem[];
@@ -184,11 +186,9 @@ const ReworkAnalysisChart: React.FC<ReworkAnalysisChartProps> = ({ data: rawData
     // Issues ainda abertas (backlog de defeitos em produção)
     const openIssues = issues.filter(i => !COMPLETED_STATES.includes(i.state));
 
-    // MTTR global (média de cycle time das Issues fechadas)
-    const closedIssuesWithCT = issues.filter(i => COMPLETED_STATES.includes(i.state) && i.cycleTime != null);
-    const avgIssueCT = closedIssuesWithCT.length > 0
-      ? Math.round((closedIssuesWithCT.reduce((s, i) => s + i.cycleTime!, 0) / closedIssuesWithCT.length) * 10) / 10
-      : 0;
+    // MTTR: P85 do Cycle Time dos Bugs Produção resolvidos (critério da gestão), igual ao card da aba Qualidade
+    const closedIssuesWithCT = issues.filter(i => bugProducao(i) && COMPLETED_STATES.includes(i.state) && i.cycleTime != null);
+    const avgIssueCT = p85(closedIssuesWithCT.map(i => i.cycleTime as number)) ?? '–';
 
     // Tendência (granularidade escolhida pelo usuário) dos últimos 18 períodos
     const trendDates = data
@@ -212,17 +212,17 @@ const ReworkAnalysisChart: React.FC<ReworkAnalysisChartProps> = ({ data: rawData
       return { month: label, bugs: bugsItems.length, issues: issuesItems.length, bugsItems, issuesItems };
     });
 
-    // MTTR por time (Mean Time To Resolve — apenas Issues fechadas com cycleTime)
+    // MTTR por time: mesma base do MTTR geral. Item sem time não entra no ranking.
     const issueCTByTeam: Record<string, WorkItem[]> = {};
-    issues.filter(i => COMPLETED_STATES.includes(i.state) && i.cycleTime != null).forEach(i => {
-      const team = i.team || 'Sem Time';
+    closedIssuesWithCT.filter(i => i.team && i.team !== 'Sem Time').forEach(i => {
+      const team = i.team as string;
       if (!issueCTByTeam[team]) issueCTByTeam[team] = [];
       issueCTByTeam[team].push(i);
     });
     const mttrByTeam = Object.entries(issueCTByTeam)
       .map(([team, items]) => ({
         team,
-        mttr: Math.round((items.reduce((a, b) => a + (b.cycleTime as number), 0) / items.length) * 10) / 10,
+        mttr: p85(items.map(i => i.cycleTime as number)) as number,
         count: items.length,
         items,
       }))
@@ -336,7 +336,7 @@ const ReworkAnalysisChart: React.FC<ReworkAnalysisChartProps> = ({ data: rawData
   };
 
   const handleMttrClick = (entry: any) => {
-    setModalData({ title: `Issues resolvidas — ${entry.team}`, items: entry.items, color: '#f56565' });
+    setModalData({ title: `Bugs Produção resolvidos — ${entry.team}`, items: entry.items, color: '#f56565' });
   };
 
   const handleFalhaClick = (entry: any) => {
@@ -384,7 +384,7 @@ const ReworkAnalysisChart: React.FC<ReworkAnalysisChartProps> = ({ data: rawData
           <p className={`text-2xl font-bold ${analysis.openIssues > 20 ? 'text-red-400' : analysis.openIssues > 10 ? 'text-yellow-400' : 'text-green-400'}`}>
             {String(analysis.openIssues)}
           </p>
-          <p className="text-xs text-ds-text mt-1">Backlog prod · MTTR {String(analysis.avgIssueCT)}d</p>
+          <p className="text-xs text-ds-text mt-1">Backlog prod · MTTR P85 {String(analysis.avgIssueCT)}d</p>
         </div>
       </div>
 
@@ -458,9 +458,10 @@ const ReworkAnalysisChart: React.FC<ReworkAnalysisChartProps> = ({ data: rawData
 
         {/* MTTR por Time */}
         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
-          <h3 className="text-ds-light-text font-bold text-lg mb-1">MTTR por Time (Issues)</h3>
+          <h3 className="text-ds-light-text font-bold text-lg mb-1">MTTR P85 por Time (Bugs Produção)</h3>
           <p className="text-ds-text text-xs mb-3">
-            Mean Time To Resolve — tempo médio (em dias) para fechar Issues em produção. Menor = mais ágil.
+            Tempo para resolver: P85 do Cycle Time (dias corridos desde o Doing) dos Bugs Produção resolvidos, no critério da
+            gestão (Issue de cliente do tipo Correção). Menor = mais ágil.
           </p>
           {analysis.mttrByTeam.length > 0 ? (
             <ResponsiveContainer width="100%" height={Math.max(180, analysis.mttrByTeam.length * 36)}>
@@ -475,13 +476,13 @@ const ReworkAnalysisChart: React.FC<ReworkAnalysisChartProps> = ({ data: rawData
                     return (
                       <div className="chart-tooltip">
                         <p className="chart-tooltip-title--no-mb">{String(label)}</p>
-                        <p>MTTR: <strong>{String(d.mttr)} dias</strong></p>
+                        <p>MTTR P85: <strong>{String(d.mttr)} dias</strong></p>
                         <p className="chart-tooltip-subtle">{String(d.count)} issues resolvidas</p>
                       </div>
                     );
                   }}
                 />
-                <Bar dataKey="mttr" name="MTTR (dias)" radius={[0, 4, 4, 0]} cursor="pointer" onClick={handleMttrClick} label={{ position: 'right', fill: '#e6f1ff', fontSize: 11, fontWeight: 'bold', formatter: (v: number) => `${v}d` }}>
+                <Bar dataKey="mttr" name="MTTR P85 (dias)" radius={[0, 4, 4, 0]} cursor="pointer" onClick={handleMttrClick} label={{ position: 'right', fill: '#e6f1ff', fontSize: 11, fontWeight: 'bold', formatter: (v: number) => `${v}d` }}>
                   {analysis.mttrByTeam.map((entry, index) => (
                     <Cell key={index} fill={entry.mttr > 14 ? '#f56565' : entry.mttr > 7 ? '#f6ad55' : '#48bb78'} />
                   ))}

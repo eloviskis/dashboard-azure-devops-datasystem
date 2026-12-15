@@ -3,7 +3,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { WorkItem } from '../types.ts';
 import { CHART_COLORS } from '../constants.ts';
 import { EmptyState } from './ChartStates.tsx';
-import { COMPLETED_STATES } from '../utils/metrics.ts';
+import { COMPLETED_STATES, p85 } from '../utils/metrics.ts';
 
 interface ClientCycleTimeChartProps {
   data: WorkItem[];
@@ -98,27 +98,24 @@ const ClientCycleTimeChart: React.FC<ClientCycleTimeChartProps> = ({ data }) => 
   const [modalData, setModalData] = useState<ModalData | null>(null);
 
   const chartData = useMemo(() => {
-    const completedItems = data.filter(item => 
-        COMPLETED_STATES.includes(item.state) && 
-        item.cycleTime !== null &&
+    const completedItems = data.filter(item =>
+        COMPLETED_STATES.includes(item.state) &&
+        item.cycleTime != null &&
         item.tipoCliente
     );
 
-    const timeByClient: Record<string, { totalTime: number; count: number }> = {};
+    const ctPorCliente: Record<string, number[]> = {};
 
     completedItems.forEach(item => {
         const client = item.tipoCliente!;
-        if (!timeByClient[client]) {
-          timeByClient[client] = { totalTime: 0, count: 0 };
-        }
-        timeByClient[client].totalTime += item.cycleTime!;
-        timeByClient[client].count++;
+        if (!ctPorCliente[client]) ctPorCliente[client] = [];
+        ctPorCliente[client].push(item.cycleTime!);
     });
 
-    return Object.entries(timeByClient)
-      .map(([name, { totalTime, count }]) => ({
+    return Object.entries(ctPorCliente)
+      .map(([name, cts]) => ({
         name,
-        value: parseFloat((totalTime / count).toFixed(1)),
+        value: p85(cts) ?? 0,
       }))
       .sort((a, b) => b.value - a.value)
       .slice(0, 10);
@@ -148,15 +145,15 @@ const ClientCycleTimeChart: React.FC<ClientCycleTimeChartProps> = ({ data }) => 
             }}
             labelStyle={{ color: '#64ffda', fontWeight: 'bold', marginBottom: '4px' }}
             itemStyle={{ color: '#e6f1ff' }}
-            formatter={(value: number) => [`${value} dias (clique para ver)`, 'Cycle Time Médio']}
+            formatter={(value: number) => [`${value} dias (clique para ver)`, 'Cycle Time P85']}
           />
-          <Bar dataKey="value" name="Cycle Time Médio" fill={CHART_COLORS.secondary} cursor="pointer" label={{ position: 'top', fill: '#64FFDA', fontSize: 10 }}>
+          <Bar dataKey="value" name="Cycle Time P85" fill={CHART_COLORS.secondary} cursor="pointer" label={{ position: 'top', fill: '#64FFDA', fontSize: 10 }}>
             {chartData.map((entry, index) => (
               <Cell key={`cell-${index}`} onClick={() => {
-                const items = data.filter(item => 
-                  item.tipoCliente === entry.name && 
-                  COMPLETED_STATES.includes(item.state) && 
-                  item.cycleTime !== null
+                const items = data.filter(item =>
+                  item.tipoCliente === entry.name &&
+                  COMPLETED_STATES.includes(item.state) &&
+                  item.cycleTime != null
                 );
                 setModalData({
                   title: `Itens concluídos - Cliente: ${entry.name}`,

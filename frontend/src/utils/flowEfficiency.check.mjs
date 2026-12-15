@@ -1,81 +1,77 @@
-// Check da matemática do Flow Efficiency. Sem framework — `node flowEfficiency.check.mjs`
+// Check do Flow Efficiency do Kanban, que segue a regra do Painel por Time. Sem framework — `node flowEfficiency.check.mjs`
 // (Node >= 23.6 executa .ts direto por type-stripping nativo; em Node 22.6-23.5 use
 // `node --experimental-strip-types`).
 import assert from 'node:assert/strict';
 import { classifyStatus, computeFlowEfficiency, splitItemTime } from './flowEfficiency.ts';
+import { buildPainelMensal } from './painelMensal.ts';
 
 // ── classificação de status (nomes reais vistos na base de produção)
 const cases = [
   ['Active', 'active'],
-  ['Ativo', 'active'],
-  ['Fazendo code review', 'active'],
   ['Testando QA', 'active'],
-  ['Design', 'active'],
   ['Testing', 'active'],
-  ['CodeReview', 'active'],
-  ['desenvolvendo', 'active'],
-  ['UX/UI', 'active'],
-  ['New', 'wait'],
-  ['Para desenvolver', 'wait'],
+  ['Aguardando code review', 'wait'],
+  ['Aguardando Code Review', 'wait'],
+  ['Fazendo code review', 'wait'],  // na regra da GetNaves, code review é fila, não trabalho
+  ['CodeReview', 'wait'],
   ['Aguardando QA', 'wait'],
-  ['Impedido', 'wait'],
-  ['Disapproved', 'wait'],
+  ['New', 'excluded'],               // To Do e backlog não entram na conta
+  ['Para desenvolver', 'excluded'],
+  ['Design', 'excluded'],
+  ['Impedido', 'excluded'],
   ['Finished', 'excluded'],
   ['Closed', 'excluded'],
-  ['Resolved', 'excluded'],
-  ['Removed', 'excluded'],
-  // os dois traiçoeiros: substring casaria errado se a regra não fosse exata/ordenada
-  ['Pronto para Desenvolvimento', 'wait'],   // não é entrega, é fila de backlog
-  ['Aguardando code review', 'wait'],        // esperando review não é fazer review
 ];
 for (const [status, expected] of cases) {
   assert.equal(classifyStatus(status), expected, `classifyStatus('${status}')`);
 }
 
-// ── agregação
-const item = (team, timeInStatusDays) => ({
-  workItemId: Math.random(), title: 't', type: 'Bug', state: 'Closed', team, timeInStatusDays,
+let id = 0;
+const item = (team, timeInStatusDays, extra = {}) => ({
+  workItemId: ++id, title: 't', type: 'Issue', state: 'Closed', team, timeInStatusDays,
+  closedDate: '2026-10-15T12:00:00Z', createdDate: '2026-10-01T12:00:00Z', ...extra,
 });
 
 // ── quebra de um item só (alimenta a lista que abre ao clicar em cada parte da barra)
 const split = splitItemTime(item('Alfa', { Active: 3, 'Testando QA': 1, New: 10, 'Aguardando QA': 6, Closed: 90 }));
 assert.equal(split.activeDays, 4, 'Active + Testando QA são trabalho');
-assert.equal(split.waitDays, 16, 'New + Aguardando QA são espera; Closed fica fora');
-assert.equal(split.efficiency, 20, '4 / 20 = 20%');
-assert.equal(split.topWaitStatus, 'New', 'maior fila do item');
-assert.equal(split.topWaitDays, 10);
-assert.deepEqual(split.waitByStatus, { New: 10, 'Aguardando QA': 6 }, 'só os status de espera');
+assert.equal(split.waitDays, 6, 'só Aguardando QA é fila; New e Closed ficam fora');
+assert.equal(split.efficiency, 40, '4 / 10 = 40%');
+assert.equal(split.topWaitStatus, 'Aguardando QA', 'maior fila do item');
+assert.deepEqual(split.waitByStatus, { 'Aguardando QA': 6 }, 'só os status de fila');
+assert.equal(splitItemTime(item('Alfa', undefined)).topWaitStatus, null, 'item sem histórico não inventa fila');
 
-const semHistorico = splitItemTime(item('Alfa', undefined));
-assert.equal(semHistorico.activeDays, 0);
-assert.equal(semHistorico.topWaitStatus, null, 'item sem histórico não inventa fila');
+const alfa1 = item('Alfa', { Active: 1, New: 30 });                    // 100%
+const alfa2 = item('Alfa', { Active: 1, 'Aguardando QA': 9 });         //  10%
+const alfa3 = item('Alfa', { Active: 2, 'Aguardando code review': 2 }, { type: 'User Story' }); // 50%
+const itens = [
+  alfa1, alfa2, alfa3,
+  item('Alfa', { Active: 9, 'Aguardando QA': 1 }, { type: 'Task' }),   // Task fica fora
+  item('Alfa', { Active: 9, 'Aguardando QA': 1 }, { type: 'Bug' }),    // Bug fica fora
+  item('Alfa', { New: 5, Closed: 3 }),                                 // sem trabalho nem fila: fica fora
+  item('Alfa', { Active: 1, 'Aguardando QA': 1 }, { state: 'Active', closedDate: null }), // aberto: fica fora
+  // Beta: só 2 itens — abaixo do mínimo, some do ranking mas entra no geral
+  item('Beta', { Active: 1, 'Aguardando QA': 3 }),                     // 25%
+  item('Beta', { Active: 1, 'Aguardando QA': 3 }),                     // 25%
+  // sem time: entra no geral, nunca no ranking
+  item('', { Active: 1, 'Aguardando QA': 1 }),                         // 50%
+  item('', { Active: 1, 'Aguardando QA': 1 }),
+  item('', { Active: 1, 'Aguardando QA': 1 }),
+];
+const { teams, global } = computeFlowEfficiency(itens, 3);
 
-const { teams, global } = computeFlowEfficiency([
-  // Alfa: 3 itens iguais — 6d ativo, 2d espera (New) e 90d em Closed que NÃO pode contar
-  item('Alfa', { Active: 6, New: 2, Closed: 90 }),
-  item('Alfa', { Active: 6, New: 2, Closed: 90 }),
-  item('Alfa', { Active: 6, New: 2, Closed: 90 }),
-  // Beta: só 2 itens — abaixo do mínimo, some do ranking
-  item('Beta', { Active: 1, New: 9 }),
-  item('Beta', { Active: 1, New: 9 }),
-], 3);
-
-assert.deepEqual(teams.map(t => t.team), ['Alfa'], 'time com menos de 3 itens sai do ranking');
-
+assert.deepEqual(teams.map(t => t.team), ['Alfa'], 'menos de 3 itens ou sem time: fora do ranking');
 const alfa = teams[0];
-assert.equal(alfa.efficiency, 75, '6d ativo / 8d totais = 75% (Closed fora da conta)');
-assert.equal(alfa.efficiency + alfa.waitPct, 100, 'a barra empilhada tem que fechar 100%');
-assert.ok(alfa.efficiency <= 100, 'eficiência não pode estourar 100%');
-assert.equal(alfa.activeDays, 6, 'média de dias ativos por item');
-assert.equal(alfa.waitDays, 2, 'média de dias em espera por item');
-assert.equal(alfa.topWaitStatus, 'New', 'maior fila do time');
-assert.equal(alfa.count, 3);
+assert.equal(alfa.count, 3, 'só Issue e User Story concluídas com tempo de trabalho ou fila');
+assert.equal(alfa.efficiency, 53.3, 'média dos itens (100 + 10 + 50) / 3, não a soma dos tempos (4/14 = 28,6%)');
+assert.equal(Math.round((alfa.efficiency + alfa.waitPct) * 10) / 10, 100, 'a barra empilhada fecha 100%');
+assert.equal(alfa.topWaitStatus, 'Aguardando QA', 'maior fila do time');
+assert.equal(global.count, 8, 'geral: 3 Alfa + 2 Beta + 3 sem time');
+assert.equal(global.efficiency, 45, '(100 + 10 + 50 + 25 + 25 + 50 × 3) / 8 = 45');
 
-// global inclui os itens do Beta mesmo ele não aparecendo no ranking
-assert.equal(global.count, 5, 'global conta todos os itens concluídos');
-assert.equal(global.efficiency, 45, 'ativo 18+2=20 / total 20+(6+18)=44 = 45%');
+// O mesmo time e mês tem de dar o mesmo número no Kanban e no Painel por Time.
+const outubro = [{ label: 'out/26', start: new Date('2026-10-01T00:00:00Z'), end: new Date('2026-10-31T23:59:59Z') }];
+const painel = buildPainelMensal(itens.filter(i => i.team === 'Alfa'), outubro);
+assert.equal(painel.porTime.fluxo.Alfa[0], alfa.efficiency, 'Kanban = Painel');
 
-// item sem histórico de status é ignorado por completo
-assert.equal(computeFlowEfficiency([item('Alfa', undefined)], 1).teams.length, 0);
-
-console.log(`✅ flowEfficiency: ${cases.length} classificações + agregação OK`);
+console.log(`✅ flowEfficiency: ${cases.length} classificações + agregação OK (igual ao Painel)`);

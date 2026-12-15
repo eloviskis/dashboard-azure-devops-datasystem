@@ -4488,7 +4488,7 @@ async function runWeeklyTeamReport(overrideRecipients) {
       impedimentos_resolvidos_semana: t.resolvedImpediments,
       bloqueios_resolvidos_semana: t.resolvedBlocks,
       aguardando_versao: t.awaitingVersion,
-      retrabalho_pct: t.reworkPct,
+      reincidencia_pct: t.reworkPct,
       gargalo: t.bottleneck,
     });
     t.recommendation = recommendation;
@@ -4506,7 +4506,7 @@ async function runWeeklyTeamReport(overrideRecipients) {
     times: teams.map(t => ({
       time: t.team, entregas_semana_fechada: t.closedWeek.count, entregas_semana_atual: t.currentWeek.count,
       wip: t.wip, impedimentos: t.impediments, impedimentos_resolvidos_semana: t.resolvedImpediments,
-      bloqueios_resolvidos_semana: t.resolvedBlocks, aguardando_versao: t.awaitingVersion, retrabalho_pct: t.reworkPct, gargalo: t.bottleneck,
+      bloqueios_resolvidos_semana: t.resolvedBlocks, aguardando_versao: t.awaitingVersion, reincidencia_pct: t.reworkPct, gargalo: t.bottleneck,
     })),
   });
 

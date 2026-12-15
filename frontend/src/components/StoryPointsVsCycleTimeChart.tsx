@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ZAxis, ReferenceLine } from 'recharts';
 import { WorkItem } from '../types';
 import { CHART_COLORS } from '../constants';
+import { COMPLETED_STATES, p85 } from '../utils/metrics';
 
 interface StoryPointsVsCycleTimeProps {
   data: WorkItem[];
@@ -63,8 +64,6 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
   );
 };
 
-const COMPLETED_STATES = ['Done', 'Concluído', 'Closed', 'Fechado', 'Finished', 'Resolved', 'Pronto'];
-
 const StoryPointsVsCycleTimeChart: React.FC<StoryPointsVsCycleTimeProps> = ({ data }) => {
   const [modalData, setModalData] = useState<ModalData | null>(null);
 
@@ -86,7 +85,7 @@ const StoryPointsVsCycleTimeChart: React.FC<StoryPointsVsCycleTimeProps> = ({ da
       item: i,
     }));
 
-    // Média de CT por SP
+    // CT P85 por SP
     const spGroups: Record<number, WorkItem[]> = {};
     items.forEach(i => {
       const sp = i.storyPoints as number;
@@ -94,17 +93,18 @@ const StoryPointsVsCycleTimeChart: React.FC<StoryPointsVsCycleTimeProps> = ({ da
       spGroups[sp].push(i);
     });
 
-    const avgBySP = Object.entries(spGroups)
+    const p85BySP = Object.entries(spGroups)
       .map(([sp, groupItems]) => {
         const cts = groupItems.map(i => i.cycleTime as number);
         return {
           sp: Number(sp),
-          avgCT: Math.round((cts.reduce((a, b) => a + b, 0) / cts.length) * 10) / 10,
+          p85CT: p85(cts) ?? 0,
           count: cts.length,
           items: groupItems,
         };
       })
       .sort((a, b) => a.sp - b.sp);
+    const maxP85 = Math.max(...p85BySP.map(r => r.p85CT), 1);
 
     // Correlação (Pearson)
     const n = items.length;
@@ -115,7 +115,7 @@ const StoryPointsVsCycleTimeChart: React.FC<StoryPointsVsCycleTimeProps> = ({ da
     const sumY2 = items.reduce((s, i) => s + (i.cycleTime as number) ** 2, 0);
     const correlation = (n * sumXY - sumX * sumY) / Math.sqrt((n * sumX2 - sumX ** 2) * (n * sumY2 - sumY ** 2));
 
-    return { scatterData, avgBySP, correlation: isNaN(correlation) ? 0 : Math.round(correlation * 100) / 100, total: items.length };
+    return { scatterData, p85BySP, maxP85, correlation: isNaN(correlation) ? 0 : Math.round(correlation * 100) / 100, total: items.length };
   }, [data]);
 
   if (!analysis) {
@@ -184,11 +184,12 @@ const StoryPointsVsCycleTimeChart: React.FC<StoryPointsVsCycleTimeProps> = ({ da
           </ResponsiveContainer>
         </div>
 
-        {/* Média de CT por SP */}
+        {/* CT P85 por SP */}
         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
-          <h3 className="text-ds-light-text font-bold text-lg mb-4">CT Médio por Story Points</h3>
+          <h3 className="text-ds-light-text font-bold text-lg mb-1">Cycle Time P85 por Story Points</h3>
+          <p className="text-ds-text text-xs mb-3">85% dos itens de cada tamanho levaram até esse tempo (nearest-rank, a regra do Painel). Entre parênteses, quantos itens.</p>
           <div className="space-y-2">
-            {analysis.avgBySP.map(row => (
+            {analysis.p85BySP.map(row => (
               <div
                 key={row.sp}
                 className="flex items-center gap-3 p-2 bg-ds-bg rounded cursor-pointer hover:bg-ds-bg/70 transition-colors"
@@ -199,11 +200,11 @@ const StoryPointsVsCycleTimeChart: React.FC<StoryPointsVsCycleTimeProps> = ({ da
                 <div className="flex-1 bg-ds-navy rounded-full h-3 overflow-hidden">
                   <div
                     className="h-full bg-ds-green rounded-full transition-all"
-                    style={{ width: `${Math.min((row.avgCT / (analysis.avgBySP[analysis.avgBySP.length - 1]?.avgCT || 1)) * 100, 100)}%` }}
+                    style={{ width: `${(row.p85CT / analysis.maxP85) * 100}%` }}
                   />
                 </div>
                 <div className="text-right min-w-[80px]">
-                  <span className="text-ds-light-text font-bold">{row.avgCT}d</span>
+                  <span className="text-ds-light-text font-bold">{row.p85CT}d</span>
                   <span className="text-ds-text text-xs ml-1">({row.count})</span>
                 </div>
               </div>

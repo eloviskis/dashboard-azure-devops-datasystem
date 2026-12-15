@@ -95,7 +95,8 @@ const TeamBugChart: React.FC<TeamBugChartProps> = ({ data }) => {
 
   const chartData = useMemo(() => {
     const qualityItemsByTeam = data.reduce((acc, item) => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return acc; // item sem time não entra no ranking por time
       if (!acc[team]) {
         acc[team] = { name: team, bugs: 0, issues: 0 };
       }

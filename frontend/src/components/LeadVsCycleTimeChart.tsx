@@ -4,7 +4,8 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Responsive
 import { WorkItem } from '../types.ts';
 import { CHART_COLORS } from '../constants.ts';
 import { EmptyState } from './ChartStates.tsx';
-import { COMPLETED_STATES } from '../utils/metrics.ts';
+import { COMPLETED_STATES, p85 } from '../utils/metrics.ts';
+import { TIPOS_FLUXO_CT } from '../utils/painelMensal.ts';
 
 interface LeadVsCycleTimeChartProps {
   data: WorkItem[];
@@ -70,35 +71,27 @@ const LeadVsCycleTimeChart: React.FC<LeadVsCycleTimeChartProps> = ({ data }) => 
   const [modalData, setModalData] = useState<ModalData | null>(null);
 
   const chartData = useMemo(() => {
+    // P85 de Issue e User Story, como o Cycle Time do Painel por Time. Item sem time não entra no ranking.
     const completedItems = data.filter(item =>
-      COMPLETED_STATES.includes(item.state) &&
-      item.leadTime !== null &&
-      item.cycleTime !== null
+      COMPLETED_STATES.includes(item.state) && TIPOS_FLUXO_CT.includes(item.type) &&
+      item.team && item.team !== 'Sem Time' &&
+      item.leadTime != null &&
+      item.cycleTime != null
     );
 
     if (completedItems.length === 0) {
       return [];
     }
 
-    const timeByTeam: Record<string, { leadTimeSum: number, cycleTimeSum: number, count: number, items: WorkItem[] }> = {};
+    const itemsByTeam: Record<string, WorkItem[]> = {};
+    completedItems.forEach(item => { (itemsByTeam[item.team as string] ??= []).push(item); });
 
-    completedItems.forEach(item => {
-        const team = item.team || 'Sem Time';
-        if (!timeByTeam[team]) {
-            timeByTeam[team] = { leadTimeSum: 0, cycleTimeSum: 0, count: 0, items: [] };
-        }
-        timeByTeam[team].leadTimeSum += item.leadTime!;
-        timeByTeam[team].cycleTimeSum += item.cycleTime!;
-        timeByTeam[team].count++;
-        timeByTeam[team].items.push(item);
-    });
-
-    return Object.entries(timeByTeam).map(([team, values]) => ({
+    return Object.entries(itemsByTeam).map(([team, items]) => ({
       name: team,
-      'Lead Time': parseFloat((values.leadTimeSum / values.count).toFixed(1)),
-      'Cycle Time': parseFloat((values.cycleTimeSum / values.count).toFixed(1)),
-      items: values.items,
-    }));
+      'Lead Time': p85(items.map(i => i.leadTime as number)),
+      'Cycle Time': p85(items.map(i => i.cycleTime as number)),
+      items,
+    })).sort((a, b) => (b['Cycle Time'] ?? 0) - (a['Cycle Time'] ?? 0));
 
   }, [data]);
 

@@ -83,7 +83,8 @@ const BottleneckAnalysisChart: React.FC<BottleneckAnalysisChartProps> = ({ data 
     const allStatuses = new Set<string>();
 
     completedItems.forEach(item => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // item sem time não entra no ranking por time
       if (!totalTimeByTeam[team]) {
         totalTimeByTeam[team] = { count: 0, statuses: {} };
         itemsByTeam[team] = [];

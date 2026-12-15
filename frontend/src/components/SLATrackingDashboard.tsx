@@ -115,7 +115,8 @@ const SLATrackingDashboard: React.FC<Props> = ({ data }) => {
   const slaByTeam = useMemo(() => {
     const teams: Record<string, { within: number; total: number; cts: number[]; items: WorkItem[] }> = {};
     data.filter(i => COMPLETED_STATES.includes(i.state) && i.cycleTime != null).forEach(item => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // item sem time não entra no ranking por time
       if (!teams[team]) teams[team] = { within: 0, total: 0, cts: [], items: [] };
       teams[team].total++;
       teams[team].cts.push(item.cycleTime as number);

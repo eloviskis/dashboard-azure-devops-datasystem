@@ -3,11 +3,13 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { WorkItem } from '../types.ts';
 import { CHART_COLORS } from '../constants.ts';
 import { EmptyState } from './ChartStates.tsx';
-import { getWeek, getYear } from 'date-fns';
-import { COMPLETED_STATES } from '../utils/metrics.ts';
+import { entregasPorSemana } from '../utils/metrics.ts';
 
 interface ThroughputHistogramProps {
   data: WorkItem[];
+  // Janela do filtro: as semanas sem entrega dentro dela também contam. Sem início, conta desde a 1ª entrega.
+  inicio?: Date | null;
+  fim?: Date | null;
 }
 
 interface ModalData {
@@ -66,24 +68,15 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
   );
 };
 
-const ThroughputHistogram: React.FC<ThroughputHistogramProps> = ({ data }) => {
+const ThroughputHistogram: React.FC<ThroughputHistogramProps> = ({ data, inicio, fim }) => {
   const [modalData, setModalData] = useState<ModalData | null>(null);
 
   const chartData = useMemo(() => {
-    const completedItems = data.filter(item => COMPLETED_STATES.includes(item.state) && item.closedDate);
-
-    if (completedItems.length === 0) {
-      return [];
-    }
-
-    const itemsByWeek: Record<string, WorkItem[]> = {};
-    completedItems.forEach(item => {
-      const weekKey = `${getYear(item.closedDate!)}-W${getWeek(item.closedDate!, { weekStartsOn: 1 })}`;
-      if (!itemsByWeek[weekKey]) itemsByWeek[weekKey] = [];
-      itemsByWeek[weekKey].push(item);
-    });
+    const semanas = entregasPorSemana(data, inicio, fim ?? undefined);
+    if (!semanas.some(s => s.itens.length > 0)) return [];
 
     const bins: Record<string, { frequency: number; items: WorkItem[] }> = {
+        '0': { frequency: 0, items: [] },
         '1-5': { frequency: 0, items: [] },
         '6-10': { frequency: 0, items: [] },
         '11-15': { frequency: 0, items: [] },
@@ -91,13 +84,12 @@ const ThroughputHistogram: React.FC<ThroughputHistogramProps> = ({ data }) => {
         '21+': { frequency: 0, items: [] },
     };
 
-    Object.values(itemsByWeek).forEach((weekItems) => {
-        const count = weekItems.length;
-        const bin = count <= 5 ? '1-5' : count <= 10 ? '6-10' : count <= 15 ? '11-15' : count <= 20 ? '16-20' : '21+';
-        if (count > 0) {
-          bins[bin].frequency++;
-          bins[bin].items.push(...weekItems);
-        }
+    // Semana sem entrega entra no '0': é ela que mostra a irregularidade do fluxo.
+    semanas.forEach(({ itens }) => {
+        const count = itens.length;
+        const bin = count === 0 ? '0' : count <= 5 ? '1-5' : count <= 10 ? '6-10' : count <= 15 ? '11-15' : count <= 20 ? '16-20' : '21+';
+        bins[bin].frequency++;
+        bins[bin].items.push(...itens);
     });
 
     return Object.entries(bins).map(([range, { frequency, items }]) => ({
@@ -106,9 +98,9 @@ const ThroughputHistogram: React.FC<ThroughputHistogramProps> = ({ data }) => {
       items,
     }));
 
-  }, [data]);
+  }, [data, inicio, fim]);
 
-  if (chartData.every(d => d['Semanas'] === 0)) {
+  if (chartData.length === 0) {
     return <EmptyState message="Nenhum item concluído para exibir o histograma de vazão." />;
   }
 
@@ -131,7 +123,7 @@ const ThroughputHistogram: React.FC<ThroughputHistogramProps> = ({ data }) => {
           dataKey="Semanas"
           fill={CHART_COLORS.secondary}
           cursor="pointer"
-          onClick={(d: any) => setModalData({ title: `Itens concluídos — semanas com ${d.range} entregas`, items: d.items || [], color: CHART_COLORS.secondary })}
+          onClick={(d: any) => d.items?.length && setModalData({ title: `Itens concluídos — semanas com ${d.range} entregas`, items: d.items || [], color: CHART_COLORS.secondary })}
           label={{ position: 'top', fill: CHART_COLORS.secondary, fontSize: 11, fontWeight: 'bold' }}
         />
       </BarChart>

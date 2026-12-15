@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { WorkItem } from '../types';
 import { CHART_COLORS, STATUS_COLORS } from '../constants';
-import { COMPLETED_STATES } from '../utils/metrics';
+import { COMPLETED_STATES, p85 } from '../utils/metrics';
+import { METAS_PADRAO, TIPOS_FLUXO_CT, faixaDoTime } from '../utils/painelMensal';
 import ChartInfoLamp from './ChartInfoLamp';
 import PercentilP85Chart from './PercentilP85Chart';
 import TeamPercentilesHistogram from './TeamPercentilesHistogram';
@@ -186,10 +187,13 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
 
   // Concluídos com cycle time. Sem fallback criado → fechado: item que nunca passou pelo Doing não tem cycle time
   // (o que saía dali era lead time). Valor negativo/absurdo é descartado, não vira um "0 dias" com cara de dado real.
-  const completedItems = useMemo(() => data.filter(item =>
+  const todosConcluidos = useMemo(() => data.filter(item =>
     COMPLETED_STATES.includes(item.state) && item.closedDate &&
     (selectedTeam === 'all' || item.team === selectedTeam) && isValidCycleTime(item.cycleTime)
   ), [data, selectedTeam]);
+  // Regra única do Painel por Time: o CT da aba (cards, tendência, ranking) é só de Issue e User Story. O gráfico
+  // "Cycle Time por Tipo" continua com todos os tipos (todosNoPeriodo).
+  const completedItems = useMemo(() => todosConcluidos.filter(i => TIPOS_FLUXO_CT.includes(i.type)), [todosConcluidos]);
 
   // Get date range based on period
   const dateRange = useMemo(() => {
@@ -225,16 +229,12 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
   }, [periodType, selectedMonth, selectedYear, customStart, customEnd]);
 
   // Filter by date range
-  const filteredItems = useMemo(() => {
-    return completedItems.filter(item => {
-      const closedDate = new Date(item.closedDate!);
-      return isWithinInterval(closedDate, { start: dateRange.start, end: dateRange.end });
-    });
-  }, [completedItems, dateRange]);
+  const filteredItems = useMemo(() => completedItems.filter(i => isWithinInterval(new Date(i.closedDate!), dateRange)), [completedItems, dateRange]);
+  const todosNoPeriodo = useMemo(() => todosConcluidos.filter(i => isWithinInterval(new Date(i.closedDate!), dateRange)), [todosConcluidos, dateRange]);
 
   // Calculate metrics
   const metrics = useMemo(() => {
-    if (filteredItems.length === 0) return { avg: null, median: null, p50: null, p85: null, p95: null, min: null, max: null, count: 0, avgLeadTime: null } as const;
+    if (filteredItems.length === 0) return { avg: null, median: null, p50: null, p85: null, p95: null, min: null, max: null, count: 0, avgLeadTime: null, p85LeadTime: null } as const;
 
     const cycleTimes = filteredItems.map(i => i.cycleTime as number).sort((a, b) => a - b);
     const leadTimes = filteredItems.filter(i => i.leadTime != null).map(i => i.leadTime as number);
@@ -246,8 +246,6 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
       : cycleTimes[Math.floor(cycleTimes.length / 2)];
     const p50Index = Math.ceil(cycleTimes.length * 0.50) - 1;
     const p50 = cycleTimes[Math.max(0, p50Index)] || 0;
-    const p85Index = Math.ceil(cycleTimes.length * 0.85) - 1;
-    const p85 = cycleTimes[p85Index] || 0;
     const p95Index = Math.ceil(cycleTimes.length * 0.95) - 1;
     const p95 = cycleTimes[p95Index] || 0;
     const avgLeadTime = leadTimes.length > 0 ? leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length : null;
@@ -256,12 +254,13 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
       avg: Math.round(avg * 10) / 10,
       median: Math.round(median * 10) / 10,
       p50: Math.round(p50 * 10) / 10,
-      p85: Math.round(p85 * 10) / 10,
+      p85: p85(cycleTimes),
       p95: Math.round(p95 * 10) / 10,
       min: cycleTimes[0],
       max: cycleTimes[cycleTimes.length - 1],
       count: cycleTimes.length,
-      avgLeadTime: avgLeadTime != null ? Math.round(avgLeadTime * 10) / 10 : null
+      avgLeadTime: avgLeadTime != null ? Math.round(avgLeadTime * 10) / 10 : null,
+      p85LeadTime: p85(leadTimes),
     };
   }, [filteredItems]);
 
@@ -282,8 +281,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           const leadTimes = itemsInWeek.filter(i => i.leadTime != null).map(i => i.leadTime as number);
           return {
             label: format(weekStart, 'dd/MM'),
-            cycleTime: cycleTimes.length > 0 ? Math.round((cycleTimes.reduce((a, b) => a + b, 0) / cycleTimes.length) * 10) / 10 : null,
-            leadTime: leadTimes.length > 0 ? Math.round((leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length) * 10) / 10 : null,
+            cycleTime: p85(cycleTimes),
+            leadTime: p85(leadTimes),
             count: itemsInWeek.length,
             items: itemsInWeek,
           };
@@ -304,8 +303,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           const leadTimes = itemsInMonth.filter(i => i.leadTime != null).map(i => i.leadTime as number);
           return {
             label: format(monthStart, 'MMM/yy', { locale: ptBR }),
-            cycleTime: cycleTimes.length > 0 ? Math.round((cycleTimes.reduce((a, b) => a + b, 0) / cycleTimes.length) * 10) / 10 : null,
-            leadTime: leadTimes.length > 0 ? Math.round((leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length) * 10) / 10 : null,
+            cycleTime: p85(cycleTimes),
+            leadTime: p85(leadTimes),
             count: itemsInMonth.length,
             items: itemsInMonth,
           };
@@ -331,8 +330,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           const leadTimes = itemsInPeriod.filter(i => i.leadTime != null).map(i => i.leadTime as number);
           return {
             label: `${format(start, 'dd/MM')}-${format(end, 'dd/MM')}`,
-            cycleTime: cycleTimes.length > 0 ? Math.round((cycleTimes.reduce((a, b) => a + b, 0) / cycleTimes.length) * 10) / 10 : null,
-            leadTime: leadTimes.length > 0 ? Math.round((leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length) * 10) / 10 : null,
+            cycleTime: p85(cycleTimes),
+            leadTime: p85(leadTimes),
             count: itemsInPeriod.length,
             items: itemsInPeriod,
           };
@@ -363,8 +362,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           const leadTimes = itemsInPeriod.filter(i => i.leadTime != null).map(i => i.leadTime as number);
           return {
             label,
-            cycleTime: cycleTimes.length > 0 ? Math.round((cycleTimes.reduce((a, b) => a + b, 0) / cycleTimes.length) * 10) / 10 : null,
-            leadTime: leadTimes.length > 0 ? Math.round((leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length) * 10) / 10 : null,
+            cycleTime: p85(cycleTimes),
+            leadTime: p85(leadTimes),
             count: itemsInPeriod.length,
             items: itemsInPeriod,
           };
@@ -395,8 +394,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           const leadTimes = itemsInPeriod.filter(i => i.leadTime != null).map(i => i.leadTime as number);
           return {
             label,
-            cycleTime: cycleTimes.length > 0 ? Math.round((cycleTimes.reduce((a, b) => a + b, 0) / cycleTimes.length) * 10) / 10 : null,
-            leadTime: leadTimes.length > 0 ? Math.round((leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length) * 10) / 10 : null,
+            cycleTime: p85(cycleTimes),
+            leadTime: p85(leadTimes),
             count: itemsInPeriod.length,
             items: itemsInPeriod,
           };
@@ -427,8 +426,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           const leadTimes = itemsInPeriod.filter(i => i.leadTime != null).map(i => i.leadTime as number);
           return {
             label,
-            cycleTime: cycleTimes.length > 0 ? Math.round((cycleTimes.reduce((a, b) => a + b, 0) / cycleTimes.length) * 10) / 10 : null,
-            leadTime: leadTimes.length > 0 ? Math.round((leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length) * 10) / 10 : null,
+            cycleTime: p85(cycleTimes),
+            leadTime: p85(leadTimes),
             count: itemsInPeriod.length,
             items: itemsInPeriod,
           };
@@ -474,8 +473,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           const leadTimes = itemsInWeek.filter(i => i.leadTime != null).map(i => i.leadTime as number);
           return {
             label: format(weekStart, 'dd/MM'),
-            cycleTime: cycleTimes.length > 0 ? Math.round((cycleTimes.reduce((a, b) => a + b, 0) / cycleTimes.length) * 10) / 10 : null,
-            leadTime: leadTimes.length > 0 ? Math.round((leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length) * 10) / 10 : null,
+            cycleTime: p85(cycleTimes),
+            leadTime: p85(leadTimes),
             count: itemsInWeek.length,
             items: itemsInWeek,
           };
@@ -501,8 +500,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           const leadTimes = itemsInPeriod.filter(i => i.leadTime != null).map(i => i.leadTime as number);
           return {
             label: `${format(start, 'dd/MM')}-${format(end, 'dd/MM')}`,
-            cycleTime: cycleTimes.length > 0 ? Math.round((cycleTimes.reduce((a, b) => a + b, 0) / cycleTimes.length) * 10) / 10 : null,
-            leadTime: leadTimes.length > 0 ? Math.round((leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length) * 10) / 10 : null,
+            cycleTime: p85(cycleTimes),
+            leadTime: p85(leadTimes),
             count: itemsInPeriod.length,
             items: itemsInPeriod,
           };
@@ -530,8 +529,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
         const leadTimes = itemsInYear.filter(i => i.leadTime != null).map(i => i.leadTime as number);
         return {
           label: format(yearStart, 'yyyy'),
-          cycleTime: cycleTimes.length > 0 ? Math.round((cycleTimes.reduce((a, b) => a + b, 0) / cycleTimes.length) * 10) / 10 : null,
-          leadTime: leadTimes.length > 0 ? Math.round((leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length) * 10) / 10 : null,
+          cycleTime: p85(cycleTimes),
+          leadTime: p85(leadTimes),
           count: itemsInYear.length,
           items: itemsInYear,
         };
@@ -551,8 +550,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
         const leadTimes = itemsInMonth.filter(i => i.leadTime != null).map(i => i.leadTime as number);
         return {
           label: format(monthStart, 'MMM/yy', { locale: ptBR }),
-          cycleTime: cycleTimes.length > 0 ? Math.round((cycleTimes.reduce((a, b) => a + b, 0) / cycleTimes.length) * 10) / 10 : null,
-          leadTime: leadTimes.length > 0 ? Math.round((leadTimes.reduce((a, b) => a + b, 0) / leadTimes.length) * 10) / 10 : null,
+          cycleTime: p85(cycleTimes),
+          leadTime: p85(leadTimes),
           count: itemsInMonth.length,
           items: itemsInMonth,
         };
@@ -566,7 +565,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
     const allCompleted = data.filter(i => COMPLETED_STATES.includes(i.state) && i.closedDate && isValidCycleTime(i.cycleTime));
 
     allCompleted.forEach(item => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // sem time não entra no ranking
       if (!teamMap[team]) teamMap[team] = [];
       const closedDate = new Date(item.closedDate!);
       if (isWithinInterval(closedDate, { start: dateRange.start, end: dateRange.end })) {
@@ -583,33 +583,34 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
         const median = sorted.length % 2 === 0
           ? (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2
           : sorted[Math.floor(sorted.length / 2)];
-        const p85Index = Math.ceil(sorted.length * 0.85) - 1;
         return {
           team,
           avg: Math.round(avg * 10) / 10,
           median: Math.round(median * 10) / 10,
-          p85: Math.round((sorted[p85Index] || 0) * 10) / 10,
+          p85: p85(sorted) ?? 0,
+          // ponytail: metas padrão do Painel (nenhuma meta salva em produção até 15/12/2026); se a gestão salvar metas,
+          // ler as salvas como o Painel faz.
+          metaMax: faixaDoTime(METAS_PADRAO.cycle, team).max ?? 34,
           count: sorted.length,
           items,
         };
       })
-      .sort((a, b) => a.avg - b.avg);
+      .sort((a, b) => a.p85 - b.p85);
   }, [data, dateRange]);
 
   // Flow analysis
   const flowAnalysis = useMemo(() => {
-    if (filteredItems.length < 5 || metrics.avg == null || metrics.p85 == null || metrics.avgLeadTime == null) return null;
+    if (filteredItems.length < 5 || metrics.avg == null || metrics.p85 == null || metrics.p85LeadTime == null) return null;
 
     const insights: { icon: string; text: string; type: 'good' | 'warning' | 'bad' }[] = [];
-    
-    if (metrics.avg <= 5) {
-      insights.push({ icon: '🚀', text: 'Cycle Time excelente! O fluxo está muito rápido.', type: 'good' });
-    } else if (metrics.avg <= 15) {
-      insights.push({ icon: '✅', text: 'Cycle Time saudável. O fluxo está dentro do esperado.', type: 'good' });
-    } else if (metrics.avg <= 30) {
-      insights.push({ icon: '⚠️', text: 'Cycle Time elevado. Considere investigar gargalos.', type: 'warning' });
+
+    const metaMax = faixaDoTime(METAS_PADRAO.cycle, selectedTeam === 'all' ? '' : selectedTeam).max ?? 34;
+    if (metrics.p85 <= metaMax) {
+      insights.push({ icon: '✅', text: `Cycle Time P85 de ${metrics.p85} dias, dentro da meta do Painel (até ${metaMax} dias).`, type: 'good' });
+    } else if (metrics.p85 <= metaMax * 1.5) {
+      insights.push({ icon: '⚠️', text: `Cycle Time P85 de ${metrics.p85} dias, acima da meta do Painel (até ${metaMax} dias). Considere investigar gargalos.`, type: 'warning' });
     } else {
-      insights.push({ icon: '🔴', text: 'Cycle Time muito alto! Há impedimentos ou gargalos significativos.', type: 'bad' });
+      insights.push({ icon: '🔴', text: `Cycle Time P85 de ${metrics.p85} dias, bem acima da meta do Painel (até ${metaMax} dias). Há impedimentos ou gargalos significativos.`, type: 'bad' });
     }
 
     const variance = metrics.p85 / (metrics.avg || 1);
@@ -619,14 +620,14 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
       insights.push({ icon: '📊', text: 'Distribuição estável: P85 próximo da média, pouca variabilidade.', type: 'good' });
     }
 
-    if (metrics.avgLeadTime > 0 && (metrics.avgLeadTime - metrics.avg) > metrics.avg * 0.5) {
-      insights.push({ icon: '⏳', text: `Lead Time é ${Math.round(metrics.avgLeadTime - metrics.avg)} dias maior que Cycle Time — itens ficam parados no backlog.`, type: 'warning' });
-    } else if (metrics.avgLeadTime > 0) {
-      insights.push({ icon: '✅', text: 'Lead Time próximo do Cycle Time — pouco tempo de espera no backlog.', type: 'good' });
+    if (metrics.p85LeadTime > 0 && (metrics.p85LeadTime - metrics.p85) > metrics.p85 * 0.5) {
+      insights.push({ icon: '⏳', text: `Lead Time P85 é ${Math.round(metrics.p85LeadTime - metrics.p85)} dias maior que o Cycle Time P85 — itens ficam parados no backlog.`, type: 'warning' });
+    } else if (metrics.p85LeadTime > 0) {
+      insights.push({ icon: '✅', text: 'Lead Time P85 próximo do Cycle Time P85 — pouco tempo de espera no backlog.', type: 'good' });
     }
 
     return insights;
-  }, [filteredItems, metrics]);
+  }, [filteredItems, metrics, selectedTeam]);
 
   const handleExport = async () => {
     setExporting(true);
@@ -748,7 +749,7 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
       </div>
 
       {/* Metric Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
         <div
           className={`bg-ds-navy p-4 rounded-lg border border-ds-border text-center ${filteredItems.length > 0 ? 'cursor-pointer hover:border-ds-green transition-colors' : ''}`}
           onClick={() => filteredItems.length > 0 && openModal('Itens Concluídos no Período', filteredItems, '#1D4ED8')}
@@ -757,11 +758,17 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           <p className="text-2xl font-bold text-ds-light-text">{metrics.count}</p>
         </div>
         <div
-          className={`bg-ds-navy p-4 rounded-lg border border-ds-border text-center ${filteredItems.length > 0 ? 'cursor-pointer hover:border-ds-green transition-colors' : ''}`}
-          onClick={() => filteredItems.length > 0 && openModal('Itens usados no cálculo do CT Médio', filteredItems, '#1D4ED8')}
+          className={`bg-ds-navy p-4 rounded-lg border border-ds-border text-center relative group ${filteredItems.length > 0 ? 'cursor-pointer hover:border-ds-green transition-colors' : ''}`}
+          onClick={() => filteredItems.length > 0 && openModal('Itens usados no cálculo do Cycle Time P85', filteredItems, '#1D4ED8')}
         >
-          <p className="text-ds-text text-xs">CT Médio</p>
-          <p className="text-2xl font-bold text-ds-green">{metrics.avg != null ? <>{metrics.avg} <span className="text-sm">dias</span></> : <span className="text-ds-muted">—</span>}</p>
+          <p className="text-ds-text text-xs flex items-center justify-center gap-1">Cycle Time P85 <span className="cursor-help">ℹ️</span></p>
+          <p className="text-2xl font-bold text-ds-green">{metrics.p85 != null ? <>{metrics.p85} <span className="text-sm">dias</span></> : <span className="text-ds-muted">—</span>}</p>
+          {metrics.avg != null && <p className="text-ds-text text-xs">média {metrics.avg} dias</p>}
+          <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-3 bg-ds-dark-blue border border-ds-border rounded-lg shadow-lg opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none">
+            <p className="text-ds-light-text text-xs">
+              <strong>Cycle Time P85:</strong> 85% dos itens concluídos no período levaram até este tempo (nearest-rank, a regra do Painel). Cycle time = dias completos da 1ª entrada no Doing até a 1ª conclusão; item que nunca passou pelo Doing fica sem CT. Só Issue e User Story, como no Painel por Time. Clique para ver os itens do cálculo.
+            </p>
+          </div>
         </div>
         <div
           className={`bg-ds-navy p-4 rounded-lg border border-ds-border text-center ${filteredItems.length > 0 ? 'cursor-pointer hover:border-ds-green transition-colors' : ''}`}
@@ -782,21 +789,6 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
         </div>
         <div
           className={`bg-ds-navy p-4 rounded-lg border border-ds-border text-center relative group ${filteredItems.length > 0 ? 'cursor-pointer hover:border-ds-green transition-colors' : ''}`}
-          onClick={() => metrics.p85 != null && openModal(`Itens no ou acima do P85 (≥ ${metrics.p85}d)`, filteredItems.filter(i => (i.cycleTime as number) >= (metrics.p85 as number)), '#FFB86C')}
-        >
-          <p className="text-ds-text text-xs flex items-center justify-center gap-1">
-            P85
-            <span className="cursor-help">ℹ️</span>
-          </p>
-          <p className="text-2xl font-bold text-yellow-400">{metrics.p85 != null ? <>{metrics.p85} <span className="text-sm">dias</span></> : <span className="text-ds-muted">—</span>}</p>
-          <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-3 bg-ds-dark-blue border border-ds-border rounded-lg shadow-lg opacity-0 group-hover:opacity-100 transition-opacity z-50 pointer-events-none">
-            <p className="text-ds-light-text text-xs">
-              <strong>P85:</strong> 85% dos itens são concluídos em até este tempo. É uma métrica mais realista que a média. Clique para ver os itens no ou acima do P85.
-            </p>
-          </div>
-        </div>
-        <div
-          className={`bg-ds-navy p-4 rounded-lg border border-ds-border text-center relative group ${filteredItems.length > 0 ? 'cursor-pointer hover:border-ds-green transition-colors' : ''}`}
           onClick={() => metrics.p95 != null && openModal(`Itens no ou acima do P95 (≥ ${metrics.p95}d)`, filteredItems.filter(i => (i.cycleTime as number) >= (metrics.p95 as number)), '#F56565')}
         >
           <p className="text-ds-text text-xs flex items-center justify-center gap-1">P95 <span className="cursor-help">ℹ️</span></p>
@@ -807,10 +799,11 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
         </div>
         <div
           className={`bg-ds-navy p-4 rounded-lg border border-ds-border text-center ${filteredItems.length > 0 ? 'cursor-pointer hover:border-ds-green transition-colors' : ''}`}
-          onClick={() => filteredItems.length > 0 && openModal('Itens usados no cálculo do Lead Time Médio', filteredItems, '#1D4ED8')}
+          onClick={() => filteredItems.length > 0 && openModal('Itens usados no cálculo do Lead Time P85', filteredItems, '#1D4ED8')}
         >
-          <p className="text-ds-text text-xs">Lead Time Médio</p>
-          <p className="text-2xl font-bold text-blue-400">{metrics.avgLeadTime != null ? <>{metrics.avgLeadTime} <span className="text-sm">dias</span></> : <span className="text-ds-muted">—</span>}</p>
+          <p className="text-ds-text text-xs">Lead Time P85</p>
+          <p className="text-2xl font-bold text-blue-400">{metrics.p85LeadTime != null ? <>{metrics.p85LeadTime} <span className="text-sm">dias</span></> : <span className="text-ds-muted">—</span>}</p>
+          {metrics.avgLeadTime != null && <p className="text-ds-text text-xs">média {metrics.avgLeadTime} dias</p>}
         </div>
         <div
           className={`bg-ds-navy p-4 rounded-lg border border-ds-border text-center ${filteredItems.length > 0 ? 'cursor-pointer hover:border-ds-green transition-colors' : ''}`}
@@ -851,7 +844,7 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           <h3 className="text-ds-light-text font-bold text-lg mb-4">
             📈 Tendência: Cycle Time vs Lead Time
           </h3>
-          <ChartInfoLamp info="Evolução do cycle time e lead time médios por período, com linhas de referência SLA (P85 e P95). Ajuda a identificar tendências de melhora ou piora no fluxo. Clique num ponto para ver os itens daquele período." />
+          <ChartInfoLamp info="Cycle Time P85 e Lead Time P85 de cada período: 85% dos itens fechados no período levaram até esse tempo (nearest-rank, a regra do Painel). Só Issue e User Story, como no Painel. As linhas tracejadas são o P85 e o P95 do período inteiro. Ajuda a identificar tendências de melhora ou piora no fluxo. Clique num ponto para ver os itens daquele período." />
           <ResponsiveContainer width="100%" height={350}>
             <LineChart
               data={trendData}
@@ -866,9 +859,9 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
               <YAxis stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} />
               <Tooltip contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }} labelStyle={{ color: '#64ffda', fontWeight: 'bold' }} itemStyle={{ color: '#e6f1ff' }} />
               <Legend />
-              <Line type="monotone" dataKey="cycleTime" name="Cycle Time (dias)" stroke={CHART_COLORS.primary} strokeWidth={2} dot={{ r: 4 }} />
-              <Line type="monotone" dataKey="leadTime" name="Lead Time (dias)" stroke="#60A5FA" strokeWidth={2} dot={{ r: 4 }} />
-              {metrics.p85 != null && <ReferenceLine y={metrics.p85} stroke="#FFB86C" strokeDasharray="5 5" label={{ value: `SLA P85: ${metrics.p85}d`, position: 'insideTopRight', fill: '#FFB86C', fontSize: 11 }} />}
+              <Line type="monotone" dataKey="cycleTime" name="Cycle Time P85 (dias)" stroke={CHART_COLORS.primary} strokeWidth={2} dot={{ r: 4 }} />
+              <Line type="monotone" dataKey="leadTime" name="Lead Time P85 (dias)" stroke="#60A5FA" strokeWidth={2} dot={{ r: 4 }} />
+              {metrics.p85 != null && <ReferenceLine y={metrics.p85} stroke="#FFB86C" strokeDasharray="5 5" label={{ value: `P85 do período: ${metrics.p85}d`, position: 'insideTopRight', fill: '#FFB86C', fontSize: 11 }} />}
               {metrics.p95 != null && <ReferenceLine y={metrics.p95} stroke="#F56565" strokeDasharray="5 5" label={{ value: `P95: ${metrics.p95}d`, position: 'insideBottomRight', fill: '#F56565', fontSize: 11 }} />}
             </LineChart>
           </ResponsiveContainer>
@@ -879,7 +872,7 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
           <h3 className="text-ds-light-text font-bold text-lg mb-4">
             📊 Histórico Comparativo: Cycle Time vs Lead Time
           </h3>
-          <ChartInfoLamp info="Comparação visual entre Cycle Time e Lead Time por período. Barras agrupadas facilitam a identificação de padrões e comparação direta entre as métricas ao longo do tempo. Clique numa barra para ver os itens daquele período." />
+          <ChartInfoLamp info="Cycle Time P85 e Lead Time P85 por período (85% dos itens fechados no período levaram até esse tempo). Barras agrupadas facilitam a comparação direta entre as métricas ao longo do tempo. Clique numa barra para ver os itens daquele período." />
           <div className="flex items-center gap-2 mb-4">
             {[
               { value: 'weekly' as HistoryGroupMode, label: 'Semanal' },
@@ -910,9 +903,9 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
               <YAxis stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} label={{ value: 'Dias', angle: -90, position: 'insideLeft', style: { fill: CHART_COLORS.text } }} />
               <Tooltip contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }} labelStyle={{ color: '#64ffda', fontWeight: 'bold' }} itemStyle={{ color: '#e6f1ff' }} />
               <Legend />
-              <Bar dataKey="cycleTime" name="Cycle Time (dias)" fill={CHART_COLORS.primary} radius={[4, 4, 0, 0]} label={{ position: 'top', fill: '#64FFDA', fontSize: 9 }} />
-              <Bar dataKey="leadTime" name="Lead Time (dias)" fill="#60A5FA" radius={[4, 4, 0, 0]} label={{ position: 'top', fill: '#60A5FA', fontSize: 9 }} />
-              {metrics.p85 != null && <ReferenceLine y={metrics.p85} stroke="#FFB86C" strokeDasharray="5 5" label={{ value: `SLA P85: ${metrics.p85}d`, position: 'insideTopRight', fill: '#FFB86C', fontSize: 11 }} />}
+              <Bar dataKey="cycleTime" name="Cycle Time P85 (dias)" fill={CHART_COLORS.primary} radius={[4, 4, 0, 0]} label={{ position: 'top', fill: '#64FFDA', fontSize: 9 }} />
+              <Bar dataKey="leadTime" name="Lead Time P85 (dias)" fill="#60A5FA" radius={[4, 4, 0, 0]} label={{ position: 'top', fill: '#60A5FA', fontSize: 9 }} />
+              {metrics.p85 != null && <ReferenceLine y={metrics.p85} stroke="#FFB86C" strokeDasharray="5 5" label={{ value: `P85 do período: ${metrics.p85}d`, position: 'insideTopRight', fill: '#FFB86C', fontSize: 11 }} />}
               {metrics.p95 != null && <ReferenceLine y={metrics.p95} stroke="#F56565" strokeDasharray="5 5" label={{ value: `P95: ${metrics.p95}d`, position: 'insideBottomRight', fill: '#F56565', fontSize: 11 }} />}
             </BarChart>
           </ResponsiveContainer>
@@ -924,8 +917,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
                 onClick={() => item.items?.length && openModal(`Itens — ${item.label}`, item.items, '#1D4ED8')}
               >
                 <p className="text-ds-text font-semibold">{item.label}</p>
-                <p className="text-ds-green">CT: {item.cycleTime !== null ? `${item.cycleTime}d` : 'N/A'}</p>
-                <p className="text-blue-400">LT: {item.leadTime !== null ? `${item.leadTime}d` : 'N/A'}</p>
+                <p className="text-ds-green">CT P85: {item.cycleTime !== null ? `${item.cycleTime}d` : 'N/A'}</p>
+                <p className="text-blue-400">LT P85: {item.leadTime !== null ? `${item.leadTime}d` : 'N/A'}</p>
                 <p className="text-ds-text">Items: {item.count}</p>
               </div>
             ))}
@@ -935,7 +928,7 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
         {/* Team Ranking */}
         <div className="lg:col-span-2 bg-ds-navy p-4 rounded-lg border border-ds-border">
           <h3 className="text-ds-light-text font-bold text-lg mb-4">🏆 Ranking de Times por Cycle Time</h3>
-          <ChartInfoLamp info="Ranking dos times ordenados pelo cycle time médio, incluindo mediana e P85. Times com mínimo de 3 itens concluídos. Clique numa linha para ver os itens do time." />
+          <ChartInfoLamp info="Ranking dos times pelo Cycle Time P85 (menor primeiro), com mediana e média. Times com no mínimo 3 itens concluídos; itens sem time ficam fora. A coluna Meta compara o P85 com a faixa do Painel por Time (até 34 dias; Sustentação até 12). Só Issue e User Story, como no Painel. Clique numa linha para ver os itens do time." />
           {teamRanking.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left text-ds-text">
@@ -943,11 +936,11 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
                   <tr>
                     <th className="px-4 py-3">#</th>
                     <th className="px-4 py-3">Time</th>
-                    <th className="px-4 py-3">CT Médio (dias)</th>
+                    <th className="px-4 py-3">CT P85 (dias)</th>
                     <th className="px-4 py-3">Mediana (dias)</th>
-                    <th className="px-4 py-3">P85 (dias)</th>
+                    <th className="px-4 py-3">Média (dias)</th>
                     <th className="px-4 py-3">Itens</th>
-                    <th className="px-4 py-3">Velocidade</th>
+                    <th className="px-4 py-3">Meta</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -959,12 +952,12 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
                     >
                       <td className="px-4 py-3 font-bold text-ds-green">{idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}º`}</td>
                       <td className="px-4 py-3 font-medium text-ds-light-text">{row.team}</td>
-                      <td className="px-4 py-3">{row.avg}</td>
+                      <td className="px-4 py-3 font-semibold text-ds-light-text">{row.p85}</td>
                       <td className="px-4 py-3">{row.median}</td>
-                      <td className="px-4 py-3">{row.p85}</td>
+                      <td className="px-4 py-3">{row.avg}</td>
                       <td className="px-4 py-3">{row.count}</td>
-                      <td className="px-4 py-3">
-                        {row.avg <= 5 ? '🚀 Excelente' : row.avg <= 15 ? '✅ Bom' : row.avg <= 30 ? '⚠️ Atenção' : '🔴 Crítico'}
+                      <td className="px-4 py-3" title={`Meta: P85 até ${row.metaMax} dias`}>
+                        {row.p85 <= row.metaMax ? '✅ Na meta' : row.p85 <= row.metaMax * 1.5 ? '⚠️ Acima da meta' : '🔴 Muito acima'}
                       </td>
                     </tr>
                   ))}
@@ -1005,20 +998,19 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
       {/* Cycle Time por Tipo de Item (#11) */}
       <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
         <h3 className="text-ds-light-text font-bold text-lg mb-4">📊 Cycle Time por Tipo de Item</h3>
-        <ChartInfoLamp info="Comparação do cycle time médio e P85 entre tipos de work item (Bug, PBI, Issue, etc.). Ajuda a entender quais tipos levam mais tempo. Clique numa barra ou tile para ver os itens do tipo." />
+        <ChartInfoLamp info="Cycle Time P85 de cada tipo de work item (Bug, Issue, User Story, Task etc.), do maior para o menor: 85% dos itens do tipo levaram até esse tempo. A média aparece nos quadros abaixo. Ajuda a entender quais tipos levam mais tempo. Clique numa barra ou quadro para ver os itens do tipo." />
         {(() => {
           const typeMap: Record<string, WorkItem[]> = {};
-          filteredItems.forEach(item => {
+          todosNoPeriodo.forEach(item => {
             const t = item.type || 'Outros';
             if (!typeMap[t]) typeMap[t] = [];
             typeMap[t].push(item);
           });
           const typeData = Object.entries(typeMap).map(([type, items]) => {
-            const sorted = [...items].sort((a, b) => (a.cycleTime as number) - (b.cycleTime as number));
-            const avg = sorted.reduce((a, b) => a + (b.cycleTime as number), 0) / sorted.length;
-            const p85Idx = Math.ceil(sorted.length * 0.85) - 1;
-            return { type, avg: Math.round(avg * 10) / 10, p85: Math.round(((sorted[p85Idx]?.cycleTime as number) || 0) * 10) / 10, count: sorted.length, items };
-          }).sort((a, b) => b.avg - a.avg);
+            const cts = items.map(i => i.cycleTime as number);
+            const avg = cts.reduce((a, b) => a + b, 0) / cts.length;
+            return { type, avg: Math.round(avg * 10) / 10, p85: p85(cts) ?? 0, count: cts.length, items };
+          }).sort((a, b) => b.p85 - a.p85);
           const typeColors: Record<string, string> = { 'Bug': '#f56565', 'Issue': '#f6e05e', 'Product Backlog Item': '#64FFDA', 'Task': '#47C5FB', 'User Story': '#B794F4', 'Feature': '#FBB6CE', 'Eventuality': '#ED8936' };
           return typeData.length > 0 ? (
             <div>
@@ -1027,16 +1019,13 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
                   <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} />
                   <XAxis type="number" stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} />
                   <YAxis type="category" dataKey="type" stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} width={110} />
-                  <Tooltip contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }} labelStyle={{ color: '#64ffda', fontWeight: 'bold' }} itemStyle={{ color: '#e6f1ff' }} formatter={(v: any) => [`${v} dias`]} />
-                  <Legend />
-                  <Bar dataKey="avg" name="CT Médio (dias)" fill="#64FFDA" radius={[0, 4, 4, 0]} cursor="pointer"
+                  <Tooltip contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }} labelStyle={{ color: '#64ffda', fontWeight: 'bold' }} itemStyle={{ color: '#e6f1ff' }} formatter={(v: any) => [`${v} dias`, 'Cycle Time P85']} />
+                  <Bar dataKey="p85" name="Cycle Time P85 (dias)" fill="#64FFDA" radius={[0, 4, 4, 0]} cursor="pointer"
                     onClick={(d: any) => openModal(`Itens do tipo ${d.type}`, d.items, '#1D4ED8')}>
                     {typeData.map((entry) => (
                       <Cell key={entry.type} fill={typeColors[entry.type] || '#64FFDA'} />
                     ))}
                   </Bar>
-                  <Bar dataKey="p85" name="P85 (dias)" fill="#FFB86C" radius={[0, 4, 4, 0]} fillOpacity={0.6} cursor="pointer"
-                    onClick={(d: any) => openModal(`Itens do tipo ${d.type}`, d.items, '#1D4ED8')} />
                 </BarChart>
               </ResponsiveContainer>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3">
@@ -1044,7 +1033,7 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
                   <div key={t.type} className="p-2 bg-ds-bg rounded text-xs text-center cursor-pointer hover:bg-ds-bg/70 transition-colors"
                     onClick={() => openModal(`Itens do tipo ${t.type}`, t.items, '#1D4ED8')}>
                     <span className="text-ds-text">{t.type}</span>
-                    <p className="text-ds-light-text font-bold">{t.avg}d avg | {t.p85}d P85</p>
+                    <p className="text-ds-light-text font-bold">P85 {t.p85}d · média {t.avg}d</p>
                     <p className="text-ds-text">{t.count} itens</p>
                   </div>
                 ))}
@@ -1102,9 +1091,9 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
       <div className="bg-ds-navy/50 p-4 rounded-lg border border-ds-border/50">
         <h4 className="text-ds-light-text font-semibold mb-2">📚 Glossário</h4>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-ds-text">
-          <p><strong className="text-ds-green">Cycle Time:</strong> Tempo entre o início do trabalho e a conclusão.</p>
+          <p><strong className="text-ds-green">Cycle Time:</strong> Dias completos da 1ª entrada no Doing até a 1ª conclusão. Item que nunca passou pelo Doing fica sem cycle time.</p>
           <p><strong className="text-blue-400">Lead Time:</strong> Tempo total desde a criação do item até a conclusão.</p>
-          <p><strong className="text-yellow-400">P85:</strong> 85% dos itens foram entregues em até este tempo.</p>
+          <p><strong className="text-yellow-400">P85:</strong> 85% dos itens foram entregues em até este tempo (nearest-rank). É a medida oficial de cycle time, a mesma do Painel por Time.</p>
           <p><strong className="text-ds-light-text">Mediana:</strong> Valor central — metade entrega antes, metade depois.</p>
         </div>
       </div>

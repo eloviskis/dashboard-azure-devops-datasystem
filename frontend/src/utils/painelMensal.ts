@@ -122,7 +122,7 @@ const issueValida = (i: WorkItem) => i.type === 'Issue' && !ESTADOS_DESCARTADOS.
 // e a "Média 25" = 127. /^corre/i cobre "Correção", "Correcao" e a grafia com acento quebrado do Azure DevOps.
 export const bugDeCliente = (i: WorkItem) =>
   /^corre/i.test(i.customType ?? '') && !!i.tipoCliente?.trim() && !/INTERNO/i.test(i.tipoCliente ?? '');
-const bugProducao = (i: WorkItem) => issueValida(i) && bugDeCliente(i);
+export const bugProducao = (i: WorkItem) => issueValida(i) && bugDeCliente(i);
 
 const dentroDoPeriodo =(data: string | Date | null | undefined, b: PeriodBucket) => {
   if (!data) return false;
@@ -145,14 +145,14 @@ const pct = (parte: number, total: number): number | null =>
 // Estados em minúsculo para casar com timeInStatusDays. Itens sem tempo nesses estados não entram no Fluxo.
 // "Testing"/"CodeReview" (sem espaço) são nomes de coluna que Boltz/Tático/Estratégico usam e Sustentação
 // não — mesmo sentido de "Testando QA"/code review, só com grafia diferente (confirmado no banco em 2026-10-28).
-const TIPOS_FLUXO_CT = ['Issue', 'User Story'];
-const ESTADOS_ATIVOS = ['active', 'testando qa', 'testing'];
-const ESTADOS_FILA = ['aguardando code review', 'fazendo code review', 'aguardando qa', 'codereview'];
-const diasEm = (item: WorkItem, estados: string[]) =>
+export const TIPOS_FLUXO_CT = ['Issue', 'User Story'];
+export const ESTADOS_ATIVOS = ['active', 'testando qa', 'testing'];
+export const ESTADOS_FILA = ['aguardando code review', 'fazendo code review', 'aguardando qa', 'codereview'];
+export const diasEm = (item: WorkItem, estados: string[]) =>
   Object.entries(item.timeInStatusDays ?? {})
     .filter(([estado]) => estados.includes(estado.toLowerCase()))
     .reduce((soma, [, dias]) => soma + dias, 0);
-const eficienciaItem = (item: WorkItem): number | null => {
+export const eficienciaItem = (item: WorkItem): number | null => {
   const ativo = diasEm(item, ESTADOS_ATIVOS);
   const fila = diasEm(item, ESTADOS_FILA);
   return ativo + fila === 0 ? null : (ativo / (ativo + fila)) * 100;
@@ -163,6 +163,12 @@ const eficienciaItem = (item: WorkItem): number | null => {
 // Bug interno não entra. Fixo nesses times: não depende do filtro de times da tela (decisão de 2026-11-26).
 const doDepartamento = (team: string | null | undefined) =>
   TIMES_PADRAO_PAINEL.some(t => normalizarTime(t) === normalizarTime(team ?? ''));
+
+// Throughput geral (nota "trazer throughput geral" da Indicadores_2026): itens concluídos pelos times do departamento,
+// só Issue, User Story e Eventuality, o escopo da GetNaves. Proposta de 2026-12-15, ainda a confirmar com a gestão.
+const TIPOS_THROUGHPUT = ['Issue', 'User Story', 'Eventuality'];
+export const noThroughputGeral = (i: WorkItem) =>
+  COMPLETED_STATES.includes(i.state) && TIPOS_THROUGHPUT.includes(i.type) && doDepartamento(i.team);
 export const issuesDoDepartamento = (items: WorkItem[], b: PeriodBucket): WorkItem[] =>
   items.filter(i => issueValida(i) && doDepartamento(i.team) && dentroDoPeriodo(i.createdDate, b));
 

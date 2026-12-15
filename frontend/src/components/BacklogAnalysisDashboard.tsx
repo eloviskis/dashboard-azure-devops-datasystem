@@ -118,7 +118,8 @@ const BacklogAnalysisDashboard: React.FC<Props> = ({ data }) => {
     }>();
 
     completedItems.forEach(item => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // item sem time não entra no ranking por time
       if (!teams.has(team)) {
         teams.set(team, { items: [], totalCycleTime: 0, totalLeadTime: 0, count: 0 });
       }

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { useAuth } from '../contexts/AuthContext';
+import ArcGauge from './ArcGauge';
 
 // ─── types ────────────────────────────────────────────────────────────────────
 type QAStatus = 'pending' | 'done' | 'blocked';
@@ -1039,17 +1040,17 @@ const QATrackerDashboard: React.FC = () => {
               </option>
             )}
           </select>
-          {/* Fase 2: barra de progresso da versão atual */}
+          {/* Arco da versão: o que falta testar (pendentes + bloqueados); os bloqueados aparecem em texto */}
           {total > 0 && (
-            <div className="mt-2.5">
-              <div className="flex items-center justify-between text-[10px] text-ds-text mb-1">
-                <span>{done} / {total} testados</span>
-                <span className="font-semibold text-ds-green">{pct(done, total)}%</span>
-              </div>
-              <div className="h-1.5 rounded-full bg-ds-muted/40 overflow-hidden flex">
-                <div style={{ width: `${pct(done, total)}%` }} className="bg-ds-green transition-all duration-500" />
-                <div style={{ width: `${pct(blocked, total)}%` }} className="bg-red-500 transition-all duration-500" />
-              </div>
+            <div className="mt-2.5 flex justify-center">
+              <ArcGauge
+                titulo="Testes da versão"
+                total={total}
+                feitos={done}
+                rotulo="testado"
+                detalhe={blocked > 0 ? `${blocked} ${blocked === 1 ? 'bloqueado' : 'bloqueados'}` : undefined}
+                onClick={() => setDrillModal({ title: `⏳ Faltam testar · ${total - done} itens`, items: activeList.filter(m => (m.record?.status ?? 'pending') !== 'done') })}
+              />
             </div>
           )}
         </div>

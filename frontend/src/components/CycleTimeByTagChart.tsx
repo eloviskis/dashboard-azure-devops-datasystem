@@ -3,7 +3,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { WorkItem } from '../types.ts';
 import { CHART_COLORS } from '../constants.ts';
 import { EmptyState } from './ChartStates.tsx';
-import { COMPLETED_STATES } from '../utils/metrics.ts';
+import { COMPLETED_STATES, p85 } from '../utils/metrics.ts';
 
 interface CycleTimeByTagChartProps {
   data: WorkItem[];
@@ -73,26 +73,25 @@ const CycleTimeByTagChart: React.FC<CycleTimeByTagChartProps> = ({ data }) => {
   const chartData = useMemo(() => {
     const completedItems = data.filter(item => {
       const tags = getItemTags(item);
-      return COMPLETED_STATES.includes(item.state) && tags.length > 0 && item.cycleTime !== null;
+      return COMPLETED_STATES.includes(item.state) && tags.length > 0 && item.cycleTime != null;
     });
-    const timeByTag: Record<string, { totalTime: number; count: number; items: WorkItem[] }> = {};
+    const timeByTag: Record<string, { cts: number[]; items: WorkItem[] }> = {};
 
     completedItems.forEach(item => {
       const tags = getItemTags(item);
       tags.forEach(tag => {
         if (!timeByTag[tag]) {
-          timeByTag[tag] = { totalTime: 0, count: 0, items: [] };
+          timeByTag[tag] = { cts: [], items: [] };
         }
-        timeByTag[tag].totalTime += item.cycleTime!;
-        timeByTag[tag].count++;
+        timeByTag[tag].cts.push(item.cycleTime!);
         timeByTag[tag].items.push(item);
       });
     });
 
     return Object.entries(timeByTag)
-      .map(([name, { totalTime, count, items }]) => ({
+      .map(([name, { cts, items }]) => ({
         name,
-        value: parseFloat((totalTime / count).toFixed(1)),
+        value: p85(cts) ?? 0,
         items,
       }))
       .sort((a, b) => b.value - a.value);
@@ -116,9 +115,9 @@ const CycleTimeByTagChart: React.FC<CycleTimeByTagChartProps> = ({ data }) => {
             contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }}
             labelStyle={{ color: '#64ffda', fontWeight: 'bold' }}
             itemStyle={{ color: '#e6f1ff' }}
-            formatter={(value: number) => [`${value} dias (clique para ver)`, 'Cycle Time Médio']}
+            formatter={(value: number) => [`${value} dias (clique para ver)`, 'Cycle Time P85']}
           />
-          <Bar dataKey="value" name="Cycle Time Médio" fill={CHART_COLORS.secondary} cursor="pointer" label={{ position: 'top', fill: CHART_COLORS.secondary, fontSize: 11, fontWeight: 'bold', formatter: (v: number) => `${v}d` }}>
+          <Bar dataKey="value" name="Cycle Time P85" fill={CHART_COLORS.secondary} cursor="pointer" label={{ position: 'top', fill: CHART_COLORS.secondary, fontSize: 11, fontWeight: 'bold', formatter: (v: number) => `${v}d` }}>
             {chartData.map((entry, index) => (
               <Cell key={`cell-${index}`} onClick={() => setModalData({ title: `Itens concluídos — Tag: ${entry.name}`, items: entry.items, color: CHART_COLORS.secondary })} />
             ))}

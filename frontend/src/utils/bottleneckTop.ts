@@ -3,7 +3,11 @@
 // gráfico Gargalos — pra os números baterem entre as abas.
 import type { WorkItem } from '../types.ts';
 import { COMPLETED_STATES } from './metrics.ts';
-import { classifyStatus } from './flowEfficiency.ts';
+
+// Pós-entrega: o trabalho acabou, o que sobra é burocracia de fechamento (item parado em Finished esperando ir pra
+// Closed). Match exato de propósito: 'Pronto para Desenvolvimento' é fila de backlog, não entrega.
+const POS_ENTREGA = ['finished', 'resolved', 'pronto', 'closed', 'fechado', 'done', 'removed'];
+const posEntrega = (status: string) => POS_ENTREGA.includes(status.toLowerCase().trim());
 
 export interface TopBottleneck {
   status: string;
@@ -30,7 +34,7 @@ export function computeTopBottlenecksByTeam(items: WorkItem[], topN = 3, minItem
     entry.count += 1;
     entry.items.push(item);
     for (const [status, days] of Object.entries(item.timeInStatusDays || {})) {
-      if (classifyStatus(status) === 'excluded') continue;
+      if (posEntrega(status)) continue;
       entry.totals.set(status, (entry.totals.get(status) || 0) + days);
     }
   }

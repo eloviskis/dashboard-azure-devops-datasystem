@@ -296,7 +296,7 @@ function weeklyTeamReportEmail({ closedWeekLabel, currentWeekLabel, ranking, tea
           <li>${t.resolvedImpediments} impedimento(s) resolvido(s) essa semana</li>
           <li>${t.resolvedBlocks} bloqueio(s) externo(s) resolvido(s) essa semana</li>
           <li>${t.awaitingVersion} tarefa(s) aguardando versão (fechada, sem Delivered Version)</li>
-          <li>Retrabalho: ${t.reworkPct}%</li>
+          <li>Reincidência: ${t.reworkPct}% das entregas</li>
           ${bottleneckLine}
         </ul>
         ${t.recommendation ? `<p style="margin: 10px 0 4px;"><strong>Recomendação para o PO:</strong> ${t.recommendation}</p>` : ''}

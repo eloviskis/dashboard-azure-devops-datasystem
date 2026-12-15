@@ -100,7 +100,8 @@ const DORAMetricsDashboard: React.FC<Props> = ({ data }) => {
     const completed = data.filter(i => COMPLETED_STATES.includes(i.state) && i.cycleTime != null && !BUG_TYPES.includes(i.type));
     const byTeam: Record<string, WorkItem[]> = {};
     completed.forEach(item => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // item sem time não entra no ranking por time
       if (!byTeam[team]) byTeam[team] = [];
       byTeam[team].push(item);
     });
@@ -142,7 +143,8 @@ const DORAMetricsDashboard: React.FC<Props> = ({ data }) => {
     const bugs = data.filter(i => i.type === 'Bug' && COMPLETED_STATES.includes(i.state) && i.cycleTime != null);
     const byTeam: Record<string, WorkItem[]> = {};
     bugs.forEach(item => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // item sem time não entra no ranking por time
       if (!byTeam[team]) byTeam[team] = [];
       byTeam[team].push(item);
     });

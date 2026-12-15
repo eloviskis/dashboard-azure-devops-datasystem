@@ -104,7 +104,8 @@ const WIPLimits: React.FC<WIPLimitsProps> = ({
     // WIP por time
     const teamWIP: Record<string, { count: number; items: WorkItem[] }> = {};
     inProgressItems.forEach(item => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // item sem time não entra no WIP por time (o total continua contando)
       if (!teamWIP[team]) teamWIP[team] = { count: 0, items: [] };
       teamWIP[team].count++;
       teamWIP[team].items.push(item);

@@ -3,12 +3,14 @@ import { WorkItem } from '../types';
 import { CHART_COLORS } from '../constants';
 import ChartInfoLamp from './ChartInfoLamp';
 import {
-  ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
-  XAxis, YAxis, Tooltip, CartesianGrid, Legend, ReferenceLine, AreaChart, Area
+  ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, ComposedChart,
+  XAxis, YAxis, Tooltip, CartesianGrid, Legend, ReferenceLine, Area
 } from 'recharts';
-import { format, subMonths, startOfMonth, endOfMonth, isWithinInterval, eachMonthOfInterval, differenceInDays, addDays } from 'date-fns';
-import { ptBR } from 'date-fns/locale';
+import { format, isWithinInterval, addDays, startOfDay } from 'date-fns';
 import { exportItemsXlsx, getWorkItemColumns } from '../utils/exportXlsx';
+import { COMPLETED_STATES, IN_PROGRESS_STATES, p85 } from '../utils/metrics';
+import { METAS_PADRAO, TIPOS_FLUXO_CT, faixaDoTime } from '../utils/painelMensal';
+import ArcGauge from './ArcGauge';
 
 interface ScrumCTCDashboardProps {
   data: WorkItem[];
@@ -71,8 +73,17 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
   );
 };
 
-const COMPLETED_STATES = ['Done', 'Concluído', 'Closed', 'Fechado', 'Finished', 'Resolved', 'Pronto'];
-const IN_PROGRESS_STATES = ['Active', 'Ativo', 'Em Progresso', 'Para Desenvolver', 'Aguardando Code Review', 'Fazendo Code Review', 'Aguardando QA', 'Testando QA'];
+const DIA_MS = 24 * 60 * 60 * 1000;
+
+// ponytail: o token do Azure não lê as datas das iterations (HTTP 403), então o início da sprint é estimado. O P10 das
+// datas de fechamento de uma sprint com 10+ entregas cai no 1º ou 2º dia dela (conferido nas sprints 158–167 da
+// Franquia), e as sprints seguintes andam de "Duração do Sprint" em "Duração do Sprint". Upgrade: ler
+// attributes.startDate/finishDate das iterations com um token que tenha esse acesso.
+const inicioPelasEntregas = (items: WorkItem[]): Date | null => {
+  const fechamentos = items.filter(i => i.closedDate && COMPLETED_STATES.includes(i.state))
+    .map(i => new Date(i.closedDate as string).getTime()).sort((a, b) => a - b);
+  return fechamentos.length >= 10 ? startOfDay(new Date(fechamentos[Math.ceil(fechamentos.length * 0.1) - 1])) : null;
+};
 
 const TYPE_COLORS: Record<string, string> = {
   'Product Backlog Item': '#64FFDA',
@@ -140,8 +151,11 @@ const ScrumCTCDashboard: React.FC<ScrumCTCDashboardProps> = ({ data }) => {
   // específico selecionado.
   const currentSprint = useMemo(() => {
     if (selectedScrumTeam === '__all__') return null;
+    // Só item mexido nos últimos 30 dias: sprint antiga com sobra esquecida (ex.: BOLTZ_SPRINT_13, de 2022) não é a atual.
+    const agora = Date.now();
     const activeItems = franquiaItems.filter(i =>
       !COMPLETED_STATES.includes(i.state) && i.state !== 'Removed' && i.iterationPath
+      && agora - new Date(i.changedDate || 0).getTime() < 30 * DIA_MS
     );
     const iterCounts: Record<string, number> = {};
     activeItems.forEach(item => {
@@ -244,9 +258,10 @@ const ScrumCTCDashboard: React.FC<ScrumCTCDashboardProps> = ({ data }) => {
     }));
   }, [sprintData, filterMembers, filterTypes]);
 
-  // Members and types
-  const members = useMemo(() => [...new Set(franquiaItems.map(i => i.assignedTo).filter(Boolean) as string[])].sort(), [franquiaItems]);
-  const types = useMemo(() => [...new Set(franquiaItems.map(i => i.type).filter(Boolean))].sort(), [franquiaItems]);
+  // Pessoas e tipos das sprints exibidas, não de todo o histórico do time
+  const itensDasSprints = useMemo(() => sprintData.flatMap(s => s.items), [sprintData]);
+  const members = useMemo(() => [...new Set(itensDasSprints.map(i => i.assignedTo).filter(Boolean) as string[])].sort(), [itensDasSprints]);
+  const types = useMemo(() => [...new Set(itensDasSprints.map(i => i.type).filter(Boolean))].sort(), [itensDasSprints]);
 
   // Velocity data (committed vs delivered per sprint)
   const velocityData = useMemo(() => {
@@ -285,34 +300,31 @@ const ScrumCTCDashboard: React.FC<ScrumCTCDashboardProps> = ({ data }) => {
       ? Math.sqrt(velocities.reduce((sum, v) => sum + Math.pow(v - avg, 2), 0) / (velocities.length - 1))
       : 0;
 
-    // Cycle Time
-    const completedItems = franquiaItems.filter(i => COMPLETED_STATES.includes(i.state) && i.cycleTime != null);
-    const avgCT = completedItems.length > 0
-      ? completedItems.reduce((sum, i) => sum + (i.cycleTime as number), 0) / completedItems.length
-      : 0;
-
-    // WIP
+    // WIP: o que está no Doing agora (snapshot do time, não depende da sprint)
     const wipItems = franquiaItems.filter(i => IN_PROGRESS_STATES.includes(i.state));
 
     const deliveredItemsAll = velocityData.flatMap(v => v.deliveredItems);
     const committedItemsAll = velocityData.flatMap(v => v.items);
+    // Cycle Time na regra do Painel: P85 das Issues e User Stories entregues nas sprints exibidas
+    const completedItems = deliveredItemsAll.filter(i => TIPOS_FLUXO_CT.includes(i.type) && i.cycleTime != null);
 
     return {
       avgVelocity: Math.round(avgVelocity * 10) / 10,
       avgSPVelocity: Math.round(avgSPVelocity * 10) / 10,
       reliability: Math.round(reliability * 10) / 10,
       variability: Math.round(variance * 10) / 10,
-      avgCycleTime: Math.round(avgCT * 10) / 10,
+      ctP85: p85(completedItems.map(i => i.cycleTime as number)),
       wip: wipItems.length,
       totalMembers: members.length,
       deliveredItemsAll, committedItemsAll, completedItems, wipItems,
     };
   }, [velocityData, franquiaItems, members]);
 
-  // Story Points by member
+  // Story Points por membro e distribuição por tipo: itens das sprints exibidas (com os filtros de membro e tipo)
+  const itensFiltrados = useMemo(() => filteredSprintData.flatMap(s => s.items), [filteredSprintData]);
   const spByMember = useMemo(() => {
     const map: Record<string, { delivered: number; total: number; items: WorkItem[] }> = {};
-    franquiaItems.forEach(item => {
+    itensFiltrados.forEach(item => {
       const name = item.assignedTo || 'Não atribuído';
       if (!map[name]) map[name] = { delivered: 0, total: 0, items: [] };
       map[name].total += item.storyPoints || 0;
@@ -325,19 +337,18 @@ const ScrumCTCDashboard: React.FC<ScrumCTCDashboardProps> = ({ data }) => {
       .map(([name, v]) => ({ name, ...v }))
       .sort((a, b) => b.delivered - a.delivered)
       .slice(0, 15);
-  }, [franquiaItems]);
+  }, [itensFiltrados]);
 
-  // Type distribution
   const typeDistribution = useMemo(() => {
     const map: Record<string, WorkItem[]> = {};
-    franquiaItems.forEach(item => {
+    itensFiltrados.forEach(item => {
       if (!map[item.type]) map[item.type] = [];
       map[item.type].push(item);
     });
     return Object.entries(map)
       .map(([type, items]) => ({ type, count: items.length, color: TYPE_COLORS[type] || '#8892B0', items }))
       .sort((a, b) => b.count - a.count);
-  }, [franquiaItems]);
+  }, [itensFiltrados]);
 
   // Velocity trend line
   const velocityTrend = useMemo(() => {
@@ -400,107 +411,62 @@ const ScrumCTCDashboard: React.FC<ScrumCTCDashboardProps> = ({ data }) => {
     return currentSprint;
   }, [selectedSprint, sprintData, currentSprint]);
 
-  // Burndown data for current sprint
-  const burndownData = useMemo(() => {
-    const currentSprint = effectiveCurrentSprint;
-    if (!currentSprint) return [];
-    // Get items from current sprint - match by sprint name
-    const sprintNamePart = currentSprint.name.replace(/.*\\/, '').split(' ')[0]; // Get just CONSTANCE_SPRINT_146
-    const currentSprintData = sprintData.find(s => s.name.includes(sprintNamePart) || sprintNamePart.includes(s.name));
-    if (!currentSprintData) return [];
-    const items = currentSprintData.items;
-    if (items.length === 0) return [];
-    
-    // Separate User Stories (have Story Points) from Tasks (have hours)
-    const userStories = items.filter(i => i.type === 'User Story' || i.type === 'Eventuality' || i.type === 'General');
-    const tasks = items.filter(i => i.type === 'Task' || i.type === 'QA');
-    
-    // User Stories use Story Points
-    const totalSP = userStories.reduce((s, i) => s + (i.storyPoints || 0), 0);
-    const totalStories = userStories.length;
-    
-    // Tasks use estimated hours (remaining_work for actual remaining)
-    const totalHours = tasks.reduce((s, i) => s + (i.originalEstimate || 0), 0);
-    
-    // For burndown we track: User Stories (SP) and all items count
-    const totalItems = items.length;
-    
-    // Determine sprint date range using sprint duration setting
+  // Burndown e arco da sprint (a atual ou a escolhida no filtro). Removed não conta: saiu do escopo da sprint.
+  const burndown = useMemo(() => {
+    if (!effectiveCurrentSprint) return null;
+    const sprintNamePart = effectiveCurrentSprint.name.replace(/.*\\/, '').split(' ')[0]; // ex.: CONSTANCE_SPRINT_146
+    const idx = sprintData.findIndex(s => s.name.includes(sprintNamePart) || sprintNamePart.includes(s.name));
+    if (idx < 0) return null;
+    const sprint = sprintData[idx];
+    const items = sprint.items.filter(i => i.state !== 'Removed');
+    if (items.length === 0) return null;
+
+    // Início: pela sprint anterior mais próxima com entregas suficientes, andando de sprint em sprint; senão, pelas
+    // entregas da própria sprint; senão, a criação mais antiga dos itens (regra antiga).
     const sprintDays = sprintDuration * 7;
-    const now = new Date();
-    
-    // Find sprint period based on activity
-    const allDates = items.map(i => new Date(i.createdDate || i.changedDate || '').getTime()).filter(d => !isNaN(d) && d > 0);
-    const closedDates = items.filter(i => i.closedDate && COMPLETED_STATES.includes(i.state)).map(i => new Date(i.closedDate!).getTime());
-    
-    let sprintStart: Date;
-    let sprintEnd: Date;
-    
-    if (allDates.length > 0) {
-      // Use earliest item creation as sprint start
-      const minDate = new Date(Math.min(...allDates));
-      sprintStart = minDate;
-      // Sprint ends after configured duration, or now if sprint is ongoing
-      sprintEnd = addDays(sprintStart, sprintDays);
-      if (sprintEnd < now) {
-        // Sprint already finished - use actual end
-        const maxClosed = closedDates.length > 0 ? new Date(Math.max(...closedDates)) : sprintEnd;
-        sprintEnd = maxClosed;
-      }
-    } else {
-      sprintStart = addDays(now, -sprintDays);
-      sprintEnd = now;
+    let inicio: Date | null = null;
+    for (let k = idx - 1; k >= 0 && !inicio; k--) {
+      const ancora = inicioPelasEntregas(sprintData[k].items);
+      const passos = (extractSprintNumber(sprint.name) - extractSprintNumber(sprintData[k].name)) || (idx - k);
+      if (ancora) inicio = addDays(ancora, passos * sprintDays);
     }
-    
-    // Limit to reasonable range
-    let totalDays = differenceInDays(sprintEnd, sprintStart) || sprintDays;
-    if (totalDays > sprintDays + 7) totalDays = sprintDays + 7; // Allow 1 week buffer
-    if (totalDays < 1) totalDays = sprintDays;
-    
-    // Build daily burndown
-    const data: { day: string; remaining: number; spRemaining: number; hoursRemaining: number; ideal: number; idealSP: number; idealHours: number; items: WorkItem[] }[] = [];
-    for (let d = 0; d <= totalDays; d++) {
-      const date = addDays(sprintStart, d);
-      const dateStr = format(date, 'dd/MM');
-      
-      // User Stories completed by date
-      const completedStoriesByDate = userStories.filter(i => {
-        if (!i.closedDate) return false;
-        return new Date(i.closedDate as string) <= date && COMPLETED_STATES.includes(i.state);
-      });
-      const completedSP = completedStoriesByDate.reduce((s, i) => s + (i.storyPoints || 0), 0);
-      
-      // All items completed by date
-      const completedItemsByDate = items.filter(i => {
-        if (!i.closedDate) return false;
-        return new Date(i.closedDate as string) <= date && COMPLETED_STATES.includes(i.state);
-      });
-      const completedItems = completedItemsByDate.length;
-      
-      // Tasks: sum completed work for items closed by date
-      const completedTasksByDate = tasks.filter(i => {
-        if (!i.closedDate) return false;
-        return new Date(i.closedDate as string) <= date && COMPLETED_STATES.includes(i.state);
-      });
-      const completedHours = completedTasksByDate.reduce((s, i) => s + (i.originalEstimate || 0), 0);
+    inicio ??= inicioPelasEntregas(items) ?? startOfDay(sprint.start);
+    const fim = addDays(inicio, sprintDays);
 
-      // Itens ainda não concluídos naquela data — o "restante" do burndown
-      const remainingItemsByDate = items.filter(i =>
-        !(i.closedDate && new Date(i.closedDate as string) <= date && COMPLETED_STATES.includes(i.state))
-      );
+    const fechadoAte = (i: WorkItem, data: Date) => !!i.closedDate && COMPLETED_STATES.includes(i.state) && new Date(i.closedDate) <= data;
+    const soma = (lista: WorkItem[], campo: (i: WorkItem) => number) => Math.round(lista.reduce((s, i) => s + campo(i), 0) * 10) / 10;
+    const sp = (i: WorkItem) => i.storyPoints || 0;
+    const horas = (i: WorkItem) => i.originalEstimate || 0;
+    const historias = items.filter(i => i.type === 'User Story' || i.type === 'Eventuality' || i.type === 'General');
+    const tasks = items.filter(i => i.type === 'Task' || i.type === 'QA');
+    const spTotal = soma(historias, sp);
+    const horasTotal = soma(tasks, horas);
 
-      data.push({
-        day: dateStr,
-        remaining: totalItems - completedItems,
-        spRemaining: Math.round((totalSP - completedSP) * 10) / 10,
-        hoursRemaining: Math.round((totalHours - completedHours) * 10) / 10,
-        ideal: Math.round((totalItems * (1 - d / totalDays)) * 10) / 10,
-        idealSP: Math.round((totalSP * (1 - d / totalDays)) * 10) / 10,
-        idealHours: Math.round((totalHours * (1 - d / totalDays)) * 10) / 10,
-        items: remainingItemsByDate,
+    // Dia que ainda não chegou fica sem "restante" (null): a linha real para em hoje e só a ideal segue
+    const pontos = [];
+    for (let d = 0; d <= sprintDays; d++) {
+      const data = addDays(inicio, d);
+      const fator = 1 - d / sprintDays;
+      const futuro = data.getTime() > Date.now();
+      pontos.push({
+        day: format(data, 'dd/MM'),
+        spRemaining: futuro ? null : Math.round((spTotal - soma(historias.filter(i => fechadoAte(i, data)), sp)) * 10) / 10,
+        hoursRemaining: futuro ? null : Math.round((horasTotal - soma(tasks.filter(i => fechadoAte(i, data)), horas)) * 10) / 10,
+        idealSP: Math.round(spTotal * fator * 10) / 10,
+        idealHours: Math.round(horasTotal * fator * 10) / 10,
+        items: items.filter(i => !fechadoAte(i, data)),
       });
     }
-    return data;
+
+    // Arco: atrasado quando o que falta passa da linha ideal no começo de hoje (ceil = tolerância de menos de 1 item)
+    const abertos = items.filter(i => !COMPLETED_STATES.includes(i.state));
+    const diaDeHoje = Math.min(Math.max(Math.floor((Date.now() - inicio.getTime()) / DIA_MS), 0), sprintDays);
+    const idealHoje = items.length * (1 - diaDeHoje / sprintDays);
+    return {
+      pontos, inicio, fim, total: items.length, abertos,
+      atrasado: abertos.length > Math.ceil(idealHoje),
+      spTotal, spFeitos: soma(historias.filter(i => COMPLETED_STATES.includes(i.state)), sp), horasTotal,
+    };
   }, [effectiveCurrentSprint, sprintData, sprintDuration]);
 
   // Scrum insights
@@ -527,12 +493,16 @@ const ScrumCTCDashboard: React.FC<ScrumCTCDashboardProps> = ({ data }) => {
       insights.push({ icon: '✅', text: `WIP saudável: ${kpis.wip} itens em progresso para ${kpis.totalMembers} membros.`, type: 'good' });
     }
 
-    if (kpis.avgCycleTime > 15) {
-      insights.push({ icon: '⏱️', text: `Cycle Time médio de ${kpis.avgCycleTime} dias — itens levam muito para fechar. Investigar gargalos.`, type: 'bad' });
-    } else if (kpis.avgCycleTime > 7) {
-      insights.push({ icon: '⏱️', text: `Cycle Time médio de ${kpis.avgCycleTime} dias — razoável, mas pode melhorar.`, type: 'warning' });
-    } else if (kpis.avgCycleTime > 0) {
-      insights.push({ icon: '🚀', text: `Cycle Time excelente: ${kpis.avgCycleTime} dias em média.`, type: 'good' });
+    // Mesma meta do Painel por Time (faixa do time; sem time escolhido, a geral)
+    const metaCT = faixaDoTime(METAS_PADRAO.cycle, selectedScrumTeam === '__all__' ? '' : selectedScrumTeam).max ?? 34;
+    if (kpis.ctP85 != null) {
+      if (kpis.ctP85 > metaCT * 1.5) {
+        insights.push({ icon: '⏱️', text: `Cycle Time P85 de ${kpis.ctP85} dias, bem acima da meta (até ${metaCT} dias). Investigar gargalos.`, type: 'bad' });
+      } else if (kpis.ctP85 > metaCT) {
+        insights.push({ icon: '⏱️', text: `Cycle Time P85 de ${kpis.ctP85} dias, acima da meta (até ${metaCT} dias).`, type: 'warning' });
+      } else {
+        insights.push({ icon: '🚀', text: `Cycle Time P85 de ${kpis.ctP85} dias, dentro da meta (até ${metaCT} dias).`, type: 'good' });
+      }
     }
 
     const lastSprints = velocityData.slice(-3);
@@ -546,7 +516,7 @@ const ScrumCTCDashboard: React.FC<ScrumCTCDashboardProps> = ({ data }) => {
     }
 
     return insights;
-  }, [kpis, velocityData]);
+  }, [kpis, velocityData, selectedScrumTeam]);
 
   // Estimativa vs Realidade - Tasks com campos de tempo
   const estimateVsRealityData = useMemo(() => {
@@ -784,7 +754,7 @@ const ScrumCTCDashboard: React.FC<ScrumCTCDashboardProps> = ({ data }) => {
           { label: 'SP Velocity', value: kpis.avgSPVelocity, unit: 'SP/sprint', color: 'text-blue-400', items: kpis.deliveredItemsAll },
           { label: 'Confiabilidade', value: `${kpis.reliability}%`, unit: '', color: kpis.reliability >= 80 ? 'text-ds-green' : kpis.reliability >= 60 ? 'text-yellow-400' : 'text-red-400', items: kpis.committedItemsAll },
           { label: 'Variabilidade', value: `σ ${kpis.variability}`, unit: '', color: 'text-ds-light-text', items: kpis.deliveredItemsAll },
-          { label: 'Cycle Time', value: kpis.avgCycleTime, unit: 'dias', color: 'text-yellow-400', items: kpis.completedItems },
+          { label: 'Cycle Time P85', value: kpis.ctP85 ?? '–', unit: 'dias (Issue + US)', color: 'text-yellow-400', items: kpis.completedItems },
           { label: 'WIP', value: kpis.wip, unit: 'itens', color: 'text-orange-400', items: kpis.wipItems },
           { label: 'Membros', value: kpis.totalMembers, unit: 'ativos', color: 'text-ds-light-text', items: null },
         ].map((kpi, i) => (
@@ -800,46 +770,53 @@ const ScrumCTCDashboard: React.FC<ScrumCTCDashboardProps> = ({ data }) => {
         ))}
       </div>
 
-      {/* Burndown Chart */}
-      {burndownData.length > 0 && (
+      {/* Burndown + arco da sprint */}
+      {burndown && (
         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
           <h3 className="text-ds-light-text font-bold text-lg mb-4">🔥 Sprint Burndown — {effectiveCurrentSprint?.name}</h3>
-          <ChartInfoLamp info="Burndown da sprint atual: SP das User Stories, Horas das Tasks e itens restantes vs. linha ideal. Se a curva real estiver acima da ideal, a sprint está atrasada. Clique num ponto pra ver os itens ainda em aberto naquele dia." />
-          <div className="grid grid-cols-3 gap-4 mb-4">
-            <div className="text-center p-2 bg-ds-navy/50 rounded border border-ds-border">
-              <p className="text-xs text-ds-text">SP Total (User Stories)</p>
-              <p className="text-xl font-bold text-blue-400">{burndownData[0]?.spRemaining || 0}</p>
-            </div>
-            <div className="text-center p-2 bg-ds-navy/50 rounded border border-ds-border">
-              <p className="text-xs text-ds-text">Horas Total (Tasks)</p>
-              <p className="text-xl font-bold text-purple-400">{burndownData[0]?.hoursRemaining || 0}h</p>
-            </div>
-            <div className="text-center p-2 bg-ds-navy/50 rounded border border-ds-border">
-              <p className="text-xs text-ds-text">Itens Totais</p>
-              <p className="text-xl font-bold text-red-400">{burndownData[0]?.remaining || 0}</p>
-            </div>
+          <ChartInfoLamp info="Arco: itens da sprint (sem Removed) que faltam entregar. Fica laranja, com 'atrasado', quando o que falta passa da linha ideal no começo de hoje. Gráficos: SP restantes das User Stories e horas restantes das Tasks, cada um com a sua linha ideal. O início da sprint é estimado pelas entregas das sprints anteriores, porque o Azure não informa as datas. Clique num ponto pra ver os itens ainda em aberto naquele dia." />
+          <div className="flex flex-wrap items-center gap-6 mb-4">
+            <ArcGauge
+              titulo="Itens da sprint"
+              total={burndown.total}
+              feitos={burndown.total - burndown.abertos.length}
+              atrasado={burndown.atrasado}
+              detalhe={burndown.spTotal > 0 ? `${burndown.spFeitos} de ${burndown.spTotal} SP entregues` : undefined}
+              onClick={() => setModalData({ title: `Faltam entregar — ${effectiveCurrentSprint?.name}`, items: burndown.abertos, color: burndown.atrasado ? '#E5792A' : '#00B3A4' })}
+            />
+            <p className="text-xs text-ds-text max-w-md">
+              Sprint de <strong className="text-ds-light-text">{format(burndown.inicio, 'dd/MM')}</strong> a <strong className="text-ds-light-text">{format(addDays(burndown.fim, -1), 'dd/MM')}</strong> ({sprintDuration} {sprintDuration === 1 ? 'semana' : 'semanas'}).
+              O início é estimado pelas entregas das sprints anteriores; se a duração estiver errada, ajuste em "Duração do Sprint".
+            </p>
           </div>
-          <ResponsiveContainer width="100%" height={350}>
-            <AreaChart
-              data={burndownData}
-              className="cursor-pointer"
-              onClick={(e: any) => {
-                const p = e?.activePayload?.[0]?.payload;
-                if (p) setModalData({ title: `Itens em aberto — ${p.day}`, items: p.items, color: '#47C5FB' });
-              }}
-            >
-              <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} />
-              <XAxis dataKey="day" stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} />
-              <YAxis yAxisId="left" stroke={CHART_COLORS.text} />
-              <YAxis yAxisId="right" orientation="right" stroke="#A78BFA" />
-              <Tooltip contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }} labelStyle={{ color: '#64ffda', fontWeight: 'bold' }} itemStyle={{ color: '#e6f1ff' }} />
-              <Legend />
-              <Area yAxisId="left" type="monotone" dataKey="spRemaining" name="SP Restantes (User Stories)" stroke="#47C5FB" fill="#47C5FB" fillOpacity={0.15} strokeWidth={2} />
-              <Area yAxisId="right" type="monotone" dataKey="hoursRemaining" name="Horas Restantes (Tasks)" stroke="#A78BFA" fill="#A78BFA" fillOpacity={0.1} strokeWidth={2} />
-              <Line yAxisId="left" type="monotone" dataKey="idealSP" name="Ideal (SP)" stroke="#64FFDA" strokeDasharray="5 5" strokeWidth={1.5} dot={false} />
-              <Line yAxisId="right" type="monotone" dataKey="idealHours" name="Ideal (Horas)" stroke="#FFB86C" strokeDasharray="5 5" strokeWidth={1.5} dot={false} />
-            </AreaChart>
-          </ResponsiveContainer>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              { key: 'spRemaining', ideal: 'idealSP', titulo: 'SP restantes (User Stories)', total: burndown.spTotal, cor: '#47C5FB', unidade: ' SP' },
+              { key: 'hoursRemaining', ideal: 'idealHours', titulo: 'Horas restantes (Tasks)', total: burndown.horasTotal, cor: '#A78BFA', unidade: 'h' },
+            ].filter(g => g.total > 0).map(g => (
+              <div key={g.key}>
+                <p className="text-sm text-ds-light-text font-semibold mb-1">{g.titulo}: {g.total}{g.unidade} no início</p>
+                <ResponsiveContainer width="100%" height={220}>
+                  <ComposedChart
+                    data={burndown.pontos}
+                    className="cursor-pointer"
+                    onClick={(e: any) => {
+                      const p = e?.activePayload?.[0]?.payload;
+                      if (p) setModalData({ title: `Itens em aberto — ${p.day}`, items: p.items, color: '#47C5FB' });
+                    }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} />
+                    <XAxis dataKey="day" stroke={CHART_COLORS.text} tick={{ fontSize: 10 }} />
+                    <YAxis stroke={CHART_COLORS.text} tick={{ fontSize: 10 }} width={40} />
+                    <Tooltip contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }} labelStyle={{ color: '#64ffda', fontWeight: 'bold' }} itemStyle={{ color: '#e6f1ff' }} />
+                    <Legend />
+                    <Area type="monotone" dataKey={g.key} name="Restante" stroke={g.cor} fill={g.cor} fillOpacity={0.15} strokeWidth={2} />
+                    <Line type="monotone" dataKey={g.ideal} name="Ideal" stroke="#7A9EB8" strokeDasharray="5 5" strokeWidth={1.5} dot={false} />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -1056,6 +1033,7 @@ const ScrumCTCDashboard: React.FC<ScrumCTCDashboardProps> = ({ data }) => {
           <p><strong className="text-blue-400">Confiabilidade:</strong> % de itens comprometidos que foram entregues.</p>
           <p><strong className="text-yellow-400">Variabilidade (σ):</strong> Desvio padrão da velocity — quanto menor, mais previsível.</p>
           <p><strong className="text-orange-400">WIP:</strong> Work In Progress — itens simultaneamente em andamento.</p>
+          <p><strong className="text-yellow-400">Cycle Time P85:</strong> regra do Painel por Time — 85% das Issues e User Stories entregues nas sprints exibidas levaram até esse número de dias, contados da 1ª entrada no Doing até a conclusão.</p>
         </div>
       </div>
     </div>

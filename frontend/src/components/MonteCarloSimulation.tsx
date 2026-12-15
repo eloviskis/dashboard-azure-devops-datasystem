@@ -2,13 +2,15 @@ import React, { useState, useMemo } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from 'recharts';
 import { WorkItem, WorkItemFilters } from '../types.ts';
 import { CHART_COLORS } from '../constants.ts';
-import { getWeek, getYear } from 'date-fns';
 import ChartInfoLamp from './ChartInfoLamp';
-import { COMPLETED_STATES } from '../utils/metrics.ts';
+import { entregasPorSemana } from '../utils/metrics.ts';
 
 interface MonteCarloSimulationProps {
   data: WorkItem[];
   filters: WorkItemFilters;
+  // Janela do filtro: as semanas sem entrega dentro dela também entram no sorteio.
+  inicio?: Date | null;
+  fim?: Date | null;
 }
 
 interface SimulationResult {
@@ -24,24 +26,18 @@ interface SimulationResult {
 
 const NUM_TRIALS = 5000;
 
-const MonteCarloSimulation: React.FC<MonteCarloSimulationProps> = ({ data, filters }) => {
+const MonteCarloSimulation: React.FC<MonteCarloSimulationProps> = ({ data, filters, inicio, fim }) => {
     const [numItems, setNumItems] = useState(20);
     const [numWeeks, setNumWeeks] = useState(4);
     const [simulationResult, setSimulationResult] = useState<SimulationResult | null>(null);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const weeklyThroughput = useMemo(() => {
-        const throughput: Record<string, number> = data
-            .filter(item => COMPLETED_STATES.includes(item.state) && item.closedDate)
-            .reduce((acc, item) => {
-                const d = new Date(item.closedDate!);
-                const weekKey = `${getYear(d)}-W${getWeek(d, { weekStartsOn: 1 })}`;
-                acc[weekKey] = (acc[weekKey] || 0) + 1;
-                return acc;
-            }, {} as Record<string, number>);
-        return Object.values(throughput);
-    }, [data]);
+    // Semanas sem entrega também são sorteadas: sem elas a previsão sai otimista.
+    const weeklyThroughput = useMemo(
+        () => entregasPorSemana(data, inicio, fim ?? undefined).map(s => s.itens.length),
+        [data, inicio, fim]
+    );
 
     const selectedTeamsText = useMemo(() => {
         if (filters.teams.length > 0) {
@@ -51,7 +47,7 @@ const MonteCarloSimulation: React.FC<MonteCarloSimulationProps> = ({ data, filte
     }, [filters.teams]);
 
     const runSimulation = () => {
-        if (weeklyThroughput.length < 2) {
+        if (weeklyThroughput.length < 2 || !weeklyThroughput.some(n => n > 0)) {
             setError('Dados históricos insuficientes para uma simulação confiável (mínimo 2 semanas de vazão).');
             setSimulationResult(null);
             return;

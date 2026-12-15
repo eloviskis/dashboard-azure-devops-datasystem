@@ -130,7 +130,8 @@ export const POAnalysisDashboard: React.FC<Props> = ({ data }) => {
   // Itens criados por time
   const itensCriadosPorTime = useMemo(() => {
     const counts = itemsComCriador.reduce((acc, item) => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return acc; // item sem time não entra no ranking por time
       acc[team] = (acc[team] || 0) + 1;
       return acc;
     }, {} as Record<string, number>);
@@ -304,7 +305,8 @@ export const POAnalysisDashboard: React.FC<Props> = ({ data }) => {
     
     // Agrupa por time e calcula a idade média
     const statsPorTime = itensAbertos.reduce((acc, item) => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return acc; // item sem time não entra no ranking por time
       if (!acc[team]) {
         acc[team] = { totalDias: 0, count: 0, items: [] as WorkItem[] };
       }
@@ -342,7 +344,8 @@ export const POAnalysisDashboard: React.FC<Props> = ({ data }) => {
     const allStatuses = new Set<string>();
 
     itensAbertos.forEach(item => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // item sem time não entra no ranking por time
       if (!statsPorTime[team]) {
         statsPorTime[team] = { count: 0, statuses: {}, items: [] };
       }

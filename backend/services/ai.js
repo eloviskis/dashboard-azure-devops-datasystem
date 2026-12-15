@@ -54,13 +54,13 @@ async function generateWeeklyInsight(contextData) {
   return callGemini(prompt);
 }
 
-// teamContext: números já calculados de um time específico (composição, tempos, WIP, impedimentos, retrabalho, gargalo).
+// teamContext: números já calculados de um time específico (composição, tempos, WIP, impedimentos, reincidência, gargalo).
 // Retorna { recommendation, suggestedMessage }, ambos null se a IA não estiver disponível.
 async function generateTeamNarrative(teamContext) {
   const prompt = `Você é um analista de engenharia de software e agilidade sênior, escrevendo trechos de um informativo semanal por time para POs e líderes técnicos, em português do Brasil, tom direto e profissional (como o exemplo abaixo).
 
 Exemplo de tom esperado para a recomendação: "Tratar os dois impedimentos ativos com prioridade e preservar a redução de WIP. O time apresentou boa evolução de entrega, mas os bloqueios atuais podem comprometer o ritmo da semana."
-Exemplo de tom esperado para a mensagem sugerida: "Diretoria teve uma boa semana, com 21 entregas consideradas e forte presença de User Stories. O retrabalho caiu para 10% e o WIP atual foi reduzido para 27. O principal alerta são os 2 impedimentos ativos."
+Exemplo de tom esperado para a mensagem sugerida: "Diretoria teve uma boa semana, com 21 entregas consideradas e forte presença de User Stories. A reincidência caiu para 10% e o WIP atual foi reduzido para 27. O principal alerta são os 2 impedimentos ativos."
 
 Com base nos dados do time a seguir (JSON), escreva EXATAMENTE neste formato, sem markdown, sem texto antes ou depois:
 RECOMENDACAO: <2-3 frases de recomendação prática para o PO deste time>

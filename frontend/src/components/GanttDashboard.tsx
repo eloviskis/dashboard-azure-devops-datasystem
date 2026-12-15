@@ -5,6 +5,7 @@ import './GanttDashboard.css';
 import { format } from 'date-fns';
 import { WorkItem } from '../types';
 import { exportItemsXlsx, getWorkItemColumns } from '../utils/exportXlsx';
+import ArcGauge from './ArcGauge';
 
 interface GanttDashboardProps {
   data: WorkItem[];
@@ -152,11 +153,16 @@ const GanttDashboard: React.FC<GanttDashboardProps> = ({ data }) => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Arco: foco numa Feature/Épico escolhida na lista do Gantt (null = todas as da tela) e a lista do que falta aberta
+  const [focoId, setFocoId] = useState<number | null>(null);
+  const [mostrarFaltam, setMostrarFaltam] = useState(false);
+
   useEffect(() => {
     setFilterTypes([]);
     setFilterAssignees([]);
     setFilterStatus('all');
     setSearchText('');
+    setFocoId(null);
   }, [selectedTeam]);
 
   const availableTeams = useMemo(() => {
@@ -307,6 +313,22 @@ const GanttDashboard: React.FC<GanttDashboardProps> = ({ data }) => {
   }, [itemsConsidered, itemsWithDate.length, filterTypes, filterAssignees, filterStatus, searchText]);
 
   const itemsById = useMemo(() => new Map(itemsConsidered.map(i => [i.workItemId, i])), [itemsConsidered]);
+
+  // Arco: o que falta entregar abaixo das Features e Épicos que estão no Gantt (de um Épico, também abaixo das
+  // Features dele). Conta os filhos de qualquer time, sem os Removed. "Atrasado" segue a legenda: algum item que falta
+  // já passou da Target Date.
+  const arco = useMemo(() => {
+    const ehPai = (i: WorkItem) => i.type === 'Feature' || i.type === 'Epic';
+    const naTela = tasks.map(t => itemsById.get(Number(t.id.replace('item-', '')))).filter((i): i is WorkItem => !!i && ehPai(i));
+    const foco = naTela.find(i => i.workItemId === focoId);
+    const escopo = foco ? [foco] : naTela;
+    if (escopo.length === 0) return null;
+    const pais = new Set(escopo.map(i => i.workItemId));
+    data.forEach(i => { if (i.type === 'Feature' && i.parentId != null && pais.has(i.parentId)) pais.add(i.workItemId); });
+    const itens = data.filter(i => !ehPai(i) && i.parentId != null && pais.has(i.parentId) && i.state !== 'Removed');
+    const abertos = itens.filter(i => !COMPLETED_STATES.includes(i.state));
+    return { foco, escopo, total: itens.length, abertos, atrasados: abertos.filter(i => statusCategory(i) === 'overdue').length };
+  }, [tasks, itemsById, focoId, data]);
 
   const handleTaskClick = (task: Task) => {
     const workItemId = Number(task.id.replace('item-', ''));
@@ -469,6 +491,44 @@ const GanttDashboard: React.FC<GanttDashboardProps> = ({ data }) => {
         </div>
       )}
 
+      {selectedTeam && arco && arco.total > 0 && (
+        <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
+          <div className="flex flex-wrap items-center gap-6">
+            <ArcGauge
+              titulo={arco.foco ? `${arco.foco.type === 'Epic' ? 'Épico' : 'Feature'} #${arco.foco.workItemId}` : 'Features e Épicos na tela'}
+              total={arco.total}
+              feitos={arco.total - arco.abertos.length}
+              atrasado={arco.atrasados > 0}
+              detalhe={arco.atrasados > 0 ? `${arco.atrasados} ${arco.atrasados === 1 ? 'já passou' : 'já passaram'} da Target Date` : undefined}
+              onClick={() => setMostrarFaltam(v => !v)}
+            />
+            <div className="text-xs text-ds-text space-y-2 max-w-xl">
+              <p>
+                {arco.foco ? <>Só <strong className="text-ds-light-text">{arco.foco.title}</strong>. </> : <>{arco.escopo.length} Features/Épicos na tela. </>}
+                Conta os itens abaixo delas (de um Épico, também os que estão abaixo das Features dele), de qualquer time, sem os Removed.
+              </p>
+              <p>Clique numa Feature ou Épico na lista do Gantt para o arco mostrar só ela. Clique no arco para ver o que falta.</p>
+              {arco.foco && <button type="button" onClick={() => setFocoId(null)} className="text-ds-green hover:underline">Ver todas</button>}
+            </div>
+          </div>
+          {mostrarFaltam && (
+            <ul className="mt-3 max-h-72 overflow-y-auto space-y-1 text-xs border-t border-ds-border pt-3">
+              {arco.abertos.length === 0 && <li className="text-ds-text">Nada falta: tudo entregue.</li>}
+              {arco.abertos.map(i => (
+                <li key={i.workItemId} className="flex gap-2 items-baseline">
+                  <a href={i.url || `${AZURE_DEVOPS_BASE_URL}/${i.workItemId}`} target="_blank" rel="noopener noreferrer" className="text-ds-light-text hover:text-ds-green truncate">
+                    #{i.workItemId} · {i.type} · {i.title}
+                  </a>
+                  <span className="text-ds-text shrink-0">
+                    {i.state}{i.assignedTo ? ` · ${i.assignedTo}` : ''}{statusCategory(i) === 'overdue' ? ' · ⚠ passou da Target Date' : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {selectedTeam && tasks.length > 0 && (
         <div className="bg-ds-navy rounded-lg border border-ds-border overflow-x-auto">
           <Gantt
@@ -485,6 +545,10 @@ const GanttDashboard: React.FC<GanttDashboardProps> = ({ data }) => {
             TaskListHeader={DarkTaskListHeader}
             TaskListTable={DarkTaskListTable}
             onClick={handleTaskClick}
+            onSelect={(task, selecionada) => {
+              const item = selecionada ? itemsById.get(Number(task.id.replace('item-', ''))) : undefined;
+              if (item && (item.type === 'Feature' || item.type === 'Epic')) setFocoId(item.workItemId);
+            }}
           />
         </div>
       )}

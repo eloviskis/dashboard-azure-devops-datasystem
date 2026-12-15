@@ -85,7 +85,8 @@ const TeamPercentilesHistogram: React.FC<TeamPercentilesHistogramProps> = ({ dat
     data.forEach(item => {
       if (!COMPLETED_STATES.includes(item.state)) return;
       if (!item.closedDate || item.cycleTime == null) return;
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // item sem time não entra na comparação por time
 
       const closedDate = new Date(item.closedDate);
       if (closedDate < dateRange.start || closedDate > dateRange.end) return;
