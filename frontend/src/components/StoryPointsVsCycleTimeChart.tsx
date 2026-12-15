@@ -71,7 +71,7 @@ const StoryPointsVsCycleTimeChart: React.FC<StoryPointsVsCycleTimeProps> = ({ da
   const analysis = useMemo(() => {
     const items = data.filter(i =>
       COMPLETED_STATES.includes(i.state) &&
-      i.cycleTime != null && i.cycleTime > 0 &&
+      i.cycleTime != null &&
       i.storyPoints != null && i.storyPoints > 0
     );
 

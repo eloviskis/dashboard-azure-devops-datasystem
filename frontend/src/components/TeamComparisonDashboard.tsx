@@ -972,7 +972,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
     filteredMembers.forEach(({ name }) => {
       const mine = periodItems.filter(i => i.assignedTo === name);
       const completed = mine.filter(i => COMPLETED_STATES.includes(i.state));
-      const cts = completed.map(i => i.cycleTime).filter(v => v != null && v > 0) as number[];
+      const cts = completed.map(i => i.cycleTime).filter(v => v != null) as number[];
       const avgCT = cts.length ? cts.reduce((a, b) => a + b, 0) / cts.length : null;
 
       const byMonth: Record<string, number> = {};

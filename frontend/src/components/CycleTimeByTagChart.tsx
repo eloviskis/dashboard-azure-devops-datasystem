@@ -46,7 +46,7 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
                       <div>👥 {item.team || 'Sem time'}</div>
                       <div>🏷️ {item.type}</div>
                       <div>📊 {item.state}</div>
-                      {item.cycleTime && (
+                      {item.cycleTime != null && (
                         <div className="col-span-2">⏱️ Cycle Time: <span className="font-bold">{item.cycleTime.toFixed(1)} dias</span></div>
                       )}
                     </div>

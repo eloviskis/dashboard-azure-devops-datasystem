@@ -257,8 +257,8 @@ const ReworkAnalysisChart: React.FC<ReworkAnalysisChartProps> = ({ data: rawData
       .sort((a, b) => b.value - a.value)
       .slice(0, 10);
 
-    const avgBugCT = completedBugs.filter(b => b.cycleTime).length > 0
-      ? Math.round((completedBugs.filter(b => b.cycleTime).reduce((sum, b) => sum + (b.cycleTime || 0), 0) / completedBugs.filter(b => b.cycleTime).length) * 10) / 10
+    const avgBugCT = completedBugs.filter(b => b.cycleTime != null).length > 0
+      ? Math.round((completedBugs.filter(b => b.cycleTime != null).reduce((sum, b) => sum + (b.cycleTime || 0), 0) / completedBugs.filter(b => b.cycleTime != null).length) * 10) / 10
       : 0;
 
     return {

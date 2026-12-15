@@ -75,7 +75,7 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
                         <div>👥 {item.team || 'Sem time'}</div>
                         <div>🏷️ {item.type}</div>
                         <div>📊 {item.state}</div>
-                        {item.cycleTime && <div>⏱️ Cycle: {item.cycleTime.toFixed(1)} dias</div>}
+                        {item.cycleTime != null && <div>⏱️ Cycle: {item.cycleTime.toFixed(1)} dias</div>}
                         {item.leadTime && <div>📈 Lead: {item.leadTime.toFixed(1)} dias</div>}
                       </div>
                     </div>
@@ -125,14 +125,14 @@ const BacklogAnalysisDashboard: React.FC<Props> = ({ data }) => {
       const teamData = teams.get(team)!;
       teamData.items.push(item);
       teamData.count++;
-      if (item.cycleTime && item.cycleTime > 0) teamData.totalCycleTime += item.cycleTime;
+      if (item.cycleTime != null) teamData.totalCycleTime += item.cycleTime;
       if (item.leadTime && item.leadTime > 0) teamData.totalLeadTime += item.leadTime;
     });
 
     return Array.from(teams.entries()).map(([team, metrics]) => ({
       team,
       throughput: metrics.count,
-      avgCycleTime: metrics.totalCycleTime > 0 ? (metrics.totalCycleTime / metrics.items.filter(i => i.cycleTime && i.cycleTime > 0).length) : 0,
+      avgCycleTime: metrics.items.some(i => i.cycleTime != null) ? metrics.totalCycleTime / metrics.items.filter(i => i.cycleTime != null).length : 0,
       avgLeadTime: metrics.totalLeadTime > 0 ? (metrics.totalLeadTime / metrics.items.filter(i => i.leadTime && i.leadTime > 0).length) : 0,
       items: metrics.items
     })).sort((a, b) => b.throughput - a.throughput);
@@ -155,14 +155,14 @@ const BacklogAnalysisDashboard: React.FC<Props> = ({ data }) => {
       const typeData = types.get(type)!;
       typeData.items.push(item);
       typeData.count++;
-      if (item.cycleTime && item.cycleTime > 0) typeData.totalCycleTime += item.cycleTime;
+      if (item.cycleTime != null) typeData.totalCycleTime += item.cycleTime;
       if (item.leadTime && item.leadTime > 0) typeData.totalLeadTime += item.leadTime;
     });
 
     return Array.from(types.entries()).map(([type, metrics]) => ({
       type,
       completed: metrics.count,
-      avgCycleTime: metrics.totalCycleTime > 0 ? Number((metrics.totalCycleTime / metrics.items.filter(i => i.cycleTime && i.cycleTime > 0).length).toFixed(1)) : 0,
+      avgCycleTime: metrics.items.some(i => i.cycleTime != null) ? Number((metrics.totalCycleTime / metrics.items.filter(i => i.cycleTime != null).length).toFixed(1)) : 0,
       avgLeadTime: metrics.totalLeadTime > 0 ? Number((metrics.totalLeadTime / metrics.items.filter(i => i.leadTime && i.leadTime > 0).length).toFixed(1)) : 0,
       items: metrics.items
     })).sort((a, b) => b.completed - a.completed);
@@ -236,7 +236,7 @@ const BacklogAnalysisDashboard: React.FC<Props> = ({ data }) => {
   // Métricas gerais
   const overallMetrics = useMemo(() => {
     const totalThroughput = completedItems.length;
-    const ctItems = completedItems.filter(i => i.cycleTime && i.cycleTime > 0);
+    const ctItems = completedItems.filter(i => i.cycleTime != null); // 0 dia é válido: concluído em menos de um dia
     const ltItems = completedItems.filter(i => i.leadTime && i.leadTime > 0);
     const avgCycle = ctItems.reduce((sum, i) => sum + (i.cycleTime || 0), 0) / ctItems.length || 0;
     const avgLead = ltItems.reduce((sum, i) => sum + (i.leadTime || 0), 0) / ltItems.length || 0;

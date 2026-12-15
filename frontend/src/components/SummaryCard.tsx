@@ -4,10 +4,11 @@ interface SummaryCardProps {
   title: string;
   value: string | number;
   unit?: string;
+  subtitle?: string;
   onClick?: () => void;
 }
 
-const SummaryCard = ({ title, value, unit, onClick }: SummaryCardProps) => {
+const SummaryCard = ({ title, value, unit, subtitle, onClick }: SummaryCardProps) => {
   return (
     <div
       onClick={onClick}
@@ -18,6 +19,7 @@ const SummaryCard = ({ title, value, unit, onClick }: SummaryCardProps) => {
         {value}
         {unit && <span className="text-ds-text text-base ml-1.5">{unit}</span>}
       </p>
+      {subtitle && <p className="text-ds-text text-xs mt-1">{subtitle}</p>}
     </div>
   );
 };

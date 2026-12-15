@@ -1,7 +1,7 @@
 // Check de painelPorTimeDigest.js — `node painelPorTimeDigest.check.js`. Só a lógica pura (sem banco):
-// o gate de 15 dias, a construção dos 2 baldes de período e as metas salvas no e-mail.
+// o gate de 15 dias, a construção dos 2 baldes de período, as metas salvas no e-mail e a regra de datas (datasDoCiclo).
 const assert = require('node:assert/strict');
-const { deveEnviar, buildBuckets, carregarMetas, montarDadosEmail } = require('./painelPorTimeDigest');
+const { deveEnviar, buildBuckets, carregarMetas, montarDadosEmail, datasDoCiclo } = require('./painelPorTimeDigest');
 const { METAS_PADRAO } = require('./painelMensal');
 
 const DIA_MS = 24 * 60 * 60 * 1000;
@@ -22,6 +22,21 @@ assert.equal(anterior.end.getTime(), atual.start.getTime(), 'período anterior t
 assert.equal(anterior.start.getTime(), atual.start.getTime() - 15 * DIA_MS, 'período anterior tem 15 dias de largura');
 assert.ok(anterior.label && atual.label && anterior.label !== atual.label, 'labels distintos e preenchidos');
 
+// datasDoCiclo: uma regra de datas e tempos para a ferramenta inteira (/api/items e os e-mails)
+const fechado = {
+  created_date: '2026-03-01T12:00:00Z', first_activation_date: '2026-03-02T12:00:00Z', inicio_doing: '2026-03-02T12:00:00Z',
+  effective_closed_date: '2026-03-04T09:36:00Z', closed_date: '2026-03-20T12:00:00Z', // Closed em lote, bem depois do Pronto
+};
+assert.deepEqual(datasDoCiclo(fechado), { closedDate: fechado.effective_closed_date, cycleTime: 1, cycleTimeSlaP0: 2, leadTime: 3 },
+  'fim = 1ª conclusão; 1,9 dia no Doing -> 1 (dias completos, GetNaves); SLA P0 e lead time arredondam para cima');
+assert.deepEqual(datasDoCiclo({ ...fechado, effective_closed_date: null, closed_date: null }),
+  { closedDate: null, cycleTime: null, cycleTimeSlaP0: null, leadTime: null }, 'item aberto -> sem fim e sem tempos');
+assert.equal(datasDoCiclo({ ...fechado, inicio_doing: null }).cycleTime, null, 'nunca passou pelo Doing -> sem cycle time (antes virava lead time)');
+assert.equal(datasDoCiclo({ ...fechado, inicio_doing: null }).leadTime, 3, 'sem Doing o lead time continua');
+assert.equal(datasDoCiclo({ ...fechado, first_activation_date: null }).cycleTimeSlaP0, 3, 'SLA P0 sem ativação conta desde a criação');
+assert.equal(datasDoCiclo({ ...fechado, inicio_doing: '2026-03-04T08:00:00Z' }).cycleTime, 0, 'concluído no mesmo dia -> 0, um valor válido');
+assert.equal(datasDoCiclo({ ...fechado, effective_closed_date: null }).cycleTime, 18, 'sem histórico de conclusão -> closed_date do Azure');
+
 // Metas: o e-mail usa as metas salvas no painel (por cima das padrão), não só as padrão.
 (async () => {
   const salvas = { cycle: { label: 'Cycle Time (P85, dias corridos)', unidade: 'd', min: 5, max: 8 } };
@@ -39,5 +54,5 @@ assert.ok(anterior.label && atual.label && anterior.label !== atual.label, 'labe
   assert.equal(cycleDe(metas).cor, 'verde', 'faixa salva 5–8: CT 7 dentro');
   assert.equal(cycleDe(metas).metaTexto, 'entre 5 e 8d');
 
-  console.log('✅ painelPorTimeDigest: gate de 15 dias, buckets e metas salvas OK');
+  console.log('✅ painelPorTimeDigest: gate de 15 dias, buckets, metas salvas e datas do ciclo OK');
 })().catch(err => { console.error(err); process.exit(1); });

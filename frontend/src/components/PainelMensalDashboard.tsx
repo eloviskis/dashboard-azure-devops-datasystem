@@ -15,7 +15,6 @@ import {
 } from '../utils/painelMensal.ts';
 
 interface Props { data: WorkItem[]; }
-interface CicloItem { fim: string; cicloDias: number | null; }
 
 // Modal de itens: mesmo padrão usado nos outros gráficos da ferramenta (ex.: BottleneckAnalysisChart.tsx) —
 // local a este arquivo, não compartilhado.
@@ -111,7 +110,8 @@ const formatar = (v: number | null, key: MetricKey) => {
 // Data local como AAAA-MM-DD (toISOString usa UTC e pode pular um dia)
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-const PainelMensalDashboard: React.FC<Props> = ({ data }) => {
+// itens = /api/items, que já traz o fim (primeira conclusão) e o Cycle Time no critério da planilha (datasDoCiclo).
+const PainelMensalDashboard: React.FC<Props> = ({ data: itens }) => {
   const { token, isAdmin } = useAuth();
   const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -186,20 +186,6 @@ const PainelMensalDashboard: React.FC<Props> = ({ data }) => {
     if (Number.isNaN(ini.getTime()) || Number.isNaN(end.getTime()) || ini > end) return [];
     return getPeriodBuckets(ini, end, modo);
   }, [inicio, fim, modo]);
-
-  // Fim (primeiro Fechado, ou Pronto) e Cycle Time no critério da planilha. Só o Painel usa esses valores.
-  const [ciclo, setCiclo] = useState<Map<number, CicloItem>>(() => new Map());
-  useEffect(() => {
-    fetch(`${API_URL}/api/painel-time/ciclo`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-      .then((rows: ({ id: number } & CicloItem)[]) =>
-        setCiclo(new Map(rows.map((r): [number, CicloItem] => [r.id, { fim: r.fim, cicloDias: r.cicloDias }]))))
-      .catch(() => setErro('Não foi possível carregar as datas de fim do Painel. Recarregue a página.'));
-  }, [API_URL, token]);
-  const itens = useMemo(() => data.map(i => {
-    const c = ciclo.get(i.workItemId);
-    return c ? { ...i, closedDate: c.fim, cicloDias: c.cicloDias } : i;
-  }), [data, ciclo]);
 
   // Usa TODOS os itens (não o quickFilter): o painel tem a própria janela de datas.
   // Times escolhidos no seletor. Começa com os 6 times com bloco na planilha; o usuário marca/desmarca os outros.

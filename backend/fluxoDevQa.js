@@ -152,8 +152,7 @@ function ehFeriado(dia) {
 }
 const ehDiaUtil = (dia) => ![0, 6].includes(new Date(dia + 'T00:00:00Z').getUTCDay()) && !ehFeriado(dia);
 // Dias úteis DEPOIS do dia de início até o dia do fim (mesmo dia = 0; sexta → segunda = 1), sem fim de semana,
-// feriado nacional nem ausência da pessoa. Não é o calcularDiasUteis (services/businessDays.js), que conta os
-// dois dias e não tem feriado — aquele alimenta o cycle time em dias úteis do /api/items.
+// feriado nacional nem ausência da pessoa.
 function diasUteis(inicio, fim, ausente = () => false) {
   let n = 0;
   for (let d = somaDias(inicio, 1); d <= fim; d = somaDias(d, 1)) if (ehDiaUtil(d) && !ausente(d)) n++;

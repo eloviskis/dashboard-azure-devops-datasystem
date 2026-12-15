@@ -18,10 +18,9 @@ const { syncPrFiles } = require('./services/prFiles');
 const { syncPrVoteEvents } = require('./services/prVoteEvents');
 const { syncCodeReviewLevelDates } = require('./services/codeReviewLevelDates');
 const { syncImpedimentoDesde } = require('./services/impedimentoDesde');
-const { calcularDiasUteis } = require('./services/businessDays');
 const { sendTeamsMessage } = require('./services/teams');
 const { getDailyReviewRanking } = require('./services/reviewRanking');
-const { runPainelPorTimeDigest, runPainelPorTimeDigestIfDue, ESTADOS_DOING, cicloDias } = require('./services/painelPorTimeDigest');
+const { runPainelPorTimeDigest, runPainelPorTimeDigestIfDue, DOING, datasDoCiclo } = require('./services/painelPorTimeDigest');
 const { initRetroSchema, registerRetro } = require('./retro');
 const { initRetroBoardSchema, registerRetroBoard } = require('./retroBoard');
 const { initFluxoSchema, registerFluxoDevQa, coletarFluxo } = require('./fluxoDevQa');
@@ -163,22 +162,6 @@ function extractTeam(areaPath) {
   if (!areaPath) return 'Sem Time';
   const parts = areaPath.split('\\');
   return parts.length > 1 ? parts[parts.length - 1] : areaPath;
-}
-
-// Calculate difference in days
-function calculateDaysBetween(startDate, endDate) {
-  if (!startDate || !endDate) return null;
-  const start = new Date(startDate);
-  const end = new Date(endDate);
-  return Math.ceil((end - start) / (1000 * 60 * 60 * 24));
-}
-
-function calculateCycleTime(firstActivationDate, closedDate) {
-  return calculateDaysBetween(firstActivationDate, closedDate);
-}
-
-function calculateLeadTime(createdDate, closedDate) {
-  return calculateDaysBetween(createdDate, closedDate);
 }
 
 function calculateAge(createdDate) {
@@ -1906,26 +1889,31 @@ app.get('/api/test-db', async (req, res) => {
   }
 });
 
+const TIPOS_DE_TESTE = ['Test Case', 'Test Suite', 'Test Plan', 'Shared Steps', 'Shared Parameter'];
+
 app.get('/api/items', authenticateToken, async (req, res) => {
   try {
     console.log('📊 GET /api/items - Fetching work items...');
-    
-    const rows = await sql`SELECT * FROM work_items ORDER BY changed_date DESC`;
-    
+
+    // Sem os artefatos de teste (Test Case/Suite/Plan, Shared Steps/Parameter): nenhuma tela usa e eram 8 mil itens.
+    // inicio_doing alimenta o cycle time da GetNaves (datasDoCiclo em services/painelPorTimeDigest.js).
+    // MATERIALIZED: sem estatística de lower(state), o Postgres estima 7 mil linhas (são 62 mil) e refaz o agrupamento
+    // em cada worker paralelo (0,5 a 1,9 s). Materializada, a CTE roda uma vez (~100 ms).
+    const rows = await sql`
+      WITH doing AS MATERIALIZED (
+        SELECT work_item_id, MIN(entered_at) AS inicio_doing FROM work_item_state_transitions
+        WHERE lower(state) = ANY(${DOING}) GROUP BY work_item_id
+      )
+      SELECT w.*, d.inicio_doing FROM work_items w
+      LEFT JOIN doing d ON d.work_item_id = w.work_item_id
+      WHERE COALESCE(w.type, '') <> ALL(${TIPOS_DE_TESTE})
+      ORDER BY w.changed_date DESC`;
+
     console.log(`   Found ${rows.length} items in database`);
 
     const items = rows.map(row => {
-      // Data de fechamento: effective_closed_date é a primeira entrada em Finished/Resolved/Closed
-      // (calculada do histórico real de transição de status). closed_date sozinho só conta o Closed — e o
-      // Closed costuma vir bem depois do Pronto real nesta base (fechamento em lote: metade dos itens
-      // concluídos tem mais de 2 dias de atraso). closed_date só entra quando não há histórico.
-      const effectiveClosedDate = row.effective_closed_date || row.closed_date || null;
-      // Fallback: se first_activation_date não existe, usa created_date para cycleTime
-      const cycleTime = calculateCycleTime(row.first_activation_date, effectiveClosedDate)
-                        ?? calculateCycleTime(row.created_date, effectiveClosedDate);
-      // Campo aditivo para o Painel Mensal (dias úteis, igual à planilha). Não altera cycleTime.
-      const cycleTimeBusinessDays = calcularDiasUteis(row.first_activation_date || row.created_date, effectiveClosedDate);
-      const leadTime = calculateLeadTime(row.created_date, effectiveClosedDate);
+      // Uma regra só de datas e tempos para a ferramenta inteira (e os e-mails): ver datasDoCiclo.
+      const { closedDate, cycleTime, cycleTimeSlaP0, leadTime } = datasDoCiclo(row);
       const age = calculateAge(row.created_date);
 
       return {
@@ -1939,11 +1927,11 @@ app.get('/api/items', authenticateToken, async (req, res) => {
         iterationPath: row.iteration_path,
         createdDate: row.created_date,
         changedDate: row.changed_date,
-        closedDate: effectiveClosedDate,
+        closedDate,
         storyPoints: row.story_points,
         tags: row.tags,
         cycleTime,
-        cycleTimeBusinessDays,
+        cycleTimeSlaP0,
         leadTime,
         age,
         url: row.url,
@@ -1996,110 +1984,6 @@ app.get('/api/items', authenticateToken, async (req, res) => {
   } catch (err) {
     console.error('❌ Error in /api/items:', err.message);
     res.status(500).json({ error: 'Failed to fetch work items' });
-  }
-});
-
-// Painel por Time: fim e Cycle Time no critério da planilha. Fim = primeira entrada em Finished, Resolved ou
-// Closed, a que vier primeiro. Cycle Time = dias corridos completos desde a primeira entrada no Doing, como na
-// GetNaves (ESTADOS_DOING e cicloDias em services/painelPorTimeDigest.js, que o e-mail quinzenal também usa).
-// Aditivo: só o Painel usa. Confirmado item a item com o CSV real da GetNaves de 5 times: o Closed costuma vir
-// bem depois (fechamento em lote), então usar só ele (ou priorizá-lo) atrasa o fim e infla o Cycle Time.
-// ponytail: agrega as transições a cada chamada; upgrade = cache em memória de alguns minutos.
-app.get('/api/painel-time/ciclo', authenticateToken, async (req, res) => {
-  try {
-    const result = await pool.query(`
-      SELECT t.work_item_id AS id,
-        MIN(t.entered_at) FILTER (WHERE t.state IN ('Finished', 'Resolved', 'Closed')) AS fim,
-        MIN(t.entered_at) FILTER (WHERE t.state = ANY($1)) AS inicio
-      FROM work_item_state_transitions t
-      GROUP BY t.work_item_id
-      HAVING MIN(t.entered_at) FILTER (WHERE t.state IN ('Finished', 'Resolved', 'Closed')) IS NOT NULL
-    `, [ESTADOS_DOING]);
-    res.json(result.rows.map(r => ({ id: r.id, fim: r.fim, cicloDias: cicloDias(r.inicio, r.fim) })));
-  } catch (err) {
-    console.error('❌ Error in /api/painel-time/ciclo:', err.message);
-    res.status(500).json({ error: 'Failed to fetch painel ciclo' });
-  }
-});
-
-app.get('/api/items/period/:days', authenticateToken, async (req, res) => {
-  try {
-    const days = parseInt(req.params.days, 10);
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - days);
-    const cutoffDateStr = cutoffDate.toISOString();
-
-    const rows = await sql`
-      SELECT * FROM work_items 
-      WHERE changed_date >= ${cutoffDateStr} 
-      ORDER BY changed_date DESC
-    `;
-
-    const items = rows.map(row => {
-      // Mesma regra do /api/items — ver comentário lá.
-      const effectiveClosedDate = row.effective_closed_date || row.closed_date || null;
-      return {
-      workItemId: row.work_item_id,
-      title: row.title,
-      state: row.state,
-      type: row.type,
-      assignedTo: row.assigned_to,
-      team: row.team,
-      areaPath: row.area_path,
-      iterationPath: row.iteration_path,
-      createdDate: row.created_date,
-      changedDate: row.changed_date,
-      closedDate: effectiveClosedDate,
-      storyPoints: row.story_points,
-      tags: row.tags,
-      cycleTime: calculateCycleTime(row.first_activation_date, effectiveClosedDate),
-      // Campo aditivo para o Painel Mensal (dias úteis, igual à planilha). Não altera cycleTime.
-      cycleTimeBusinessDays: calcularDiasUteis(row.first_activation_date || row.created_date, effectiveClosedDate),
-      leadTime: calculateLeadTime(row.created_date, effectiveClosedDate),
-      age: calculateAge(row.created_date),
-      url: row.url,
-      tipoCliente: row.tipo_cliente,
-      priority: row.priority,
-      codeReviewLevel1: row.code_review_level1,
-      codeReviewLevel2: row.code_review_level2,
-      customType: row.custom_type,
-      rootCauseStatus: row.root_cause_status,
-      squad: row.squad,
-      area: row.area,
-      reincidencia: row.reincidencia,
-      performanceDays: row.performance_days,
-      qa: row.qa,
-      complexity: row.complexity,
-      causaRaiz: row.causa_raiz,
-      createdBy: row.created_by,
-      po: row.po,
-      readyDate: row.ready_date,
-      doneDate: row.done_date,
-      // Novos campos Root Cause
-      rootCauseTask: row.root_cause_task,
-      rootCauseTeam: row.root_cause_team,
-      rootCauseVersion: row.root_cause_version,
-      dev: row.dev,
-      platform: row.platform,
-      application: row.application,
-      branchBase: row.branch_base,
-      deliveredVersion: row.delivered_version,
-      baseVersion: row.base_version,
-      startDate: row.start_date,
-      targetDate: row.target_date,
-      // Campos de Identificação e Falha do Processo
-      identificacao: row.identificacao,
-      falhaDoProcesso: row.falha_do_processo,
-      impedimento: row.impedimento || false,
-      impedimentoDesde: row.impedimento_desde || null,
-      bloqueio: row.bloqueio || false,
-      timeInStatusDays: row.time_in_status_days || undefined
-      };
-    });
-
-    res.json(items);
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch items by period' });
   }
 });
 
@@ -2403,32 +2287,6 @@ app.post('/api/sync-work-item/:id', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error(`❌ Erro ao sincronizar work item ${req.params.id}:`, error.message);
     res.status(500).json({ error: error.message });
-  }
-});
-
-app.get('/api/stats', authenticateToken, async (req, res) => {
-  try {
-    const { period = '30' } = req.query;
-    const days = parseInt(period, 10);
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - days);
-    const cutoffDateStr = cutoffDate.toISOString();
-
-    const [total, byState, byType, byTeam] = await Promise.all([
-      sql`SELECT COUNT(*) as count FROM work_items WHERE changed_date >= ${cutoffDateStr}`,
-      sql`SELECT state, COUNT(*) as count FROM work_items WHERE changed_date >= ${cutoffDateStr} GROUP BY state`,
-      sql`SELECT type, COUNT(*) as count FROM work_items WHERE changed_date >= ${cutoffDateStr} GROUP BY type`,
-      sql`SELECT team, COUNT(*) as count FROM work_items WHERE changed_date >= ${cutoffDateStr} GROUP BY team`
-    ]);
-
-    res.json({
-      total: parseInt(total[0]?.count || 0),
-      byState,
-      byType,
-      byTeam
-    });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch stats' });
   }
 });
 
@@ -4095,21 +3953,15 @@ const percentile85 = (sortedArr) => {
   return Math.round(sortedArr[idx] * 10) / 10;
 };
 
-// rows: itens fechados com created_date/first_activation_date/closed_date.
-// cycle time = fechamento - ativação (tempo realmente em andamento); lead time = fechamento - criação (tempo total).
+// rows: itens fechados com created_date, effective_closed_date/closed_date e inicio_doing. Cycle time e lead time na
+// regra da ferramenta inteira (datasDoCiclo): item que nunca passou pelo Doing fica fora do cycle time.
 function computeFlowTimes(rows) {
   const leadTimes = [];
   const cycleTimes = [];
   for (const r of rows) {
-    // effective_closed_date = primeira entrada em Finished/Resolved/Closed (ver comentário em /api/items);
-    // closed_date sozinho só entra quando não há esse histórico.
-    const closed = new Date(r.effective_closed_date || r.closed_date).getTime();
-    const created = new Date(r.created_date).getTime();
-    const activated = r.first_activation_date ? new Date(r.first_activation_date).getTime() : created;
-    const lt = Math.ceil((closed - created) / 86400000);
-    const ct = Math.ceil((closed - activated) / 86400000);
-    if (lt >= 0 && lt < 1000) leadTimes.push(lt);
-    if (ct >= 0 && ct < 1000) cycleTimes.push(ct);
+    const { cycleTime, leadTime } = datasDoCiclo(r);
+    if (leadTime != null && leadTime >= 0 && leadTime < 1000) leadTimes.push(leadTime);
+    if (cycleTime != null && cycleTime < 1000) cycleTimes.push(cycleTime);
   }
   leadTimes.sort((a, b) => a - b);
   cycleTimes.sort((a, b) => a - b);
@@ -4462,12 +4314,18 @@ async function runWeeklyTeamReport(overrideRecipients) {
 
   const [closedRows, currentRows, last3WeeksRows, openRows, impedimentRows, awaitingVersionRows, resolvedImpedimentRows] = await Promise.all([
     sql`
-      SELECT team, type, closed_date, effective_closed_date, created_date, first_activation_date, reincidencia
-      FROM work_items
-      WHERE team IS NOT NULL AND team != ''
-        AND type IN ('User Story','Issue','Bug','Eventuality')
-        AND state IN ('Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto')
-        AND COALESCE(effective_closed_date, closed_date) >= ${closedStartStr} AND COALESCE(effective_closed_date, closed_date) <= ${closedEndStr}
+      WITH doing AS (
+        SELECT work_item_id, MIN(entered_at) AS inicio_doing FROM work_item_state_transitions
+        WHERE lower(state) = ANY(${DOING}) GROUP BY work_item_id
+      )
+      SELECT w.team, w.type, w.closed_date, w.effective_closed_date, w.created_date, w.first_activation_date, w.reincidencia,
+        d.inicio_doing
+      FROM work_items w
+      LEFT JOIN doing d ON d.work_item_id = w.work_item_id
+      WHERE w.team IS NOT NULL AND w.team != ''
+        AND w.type IN ('User Story','Issue','Bug','Eventuality')
+        AND w.state IN ('Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto')
+        AND COALESCE(w.effective_closed_date, w.closed_date) >= ${closedStartStr} AND COALESCE(w.effective_closed_date, w.closed_date) <= ${closedEndStr}
     `,
     sql`
       SELECT team, type

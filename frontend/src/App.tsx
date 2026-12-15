@@ -412,7 +412,7 @@ const App = () => {
       }
   };
 
-  const { total, completed, inProgress, avgCycleTime } = useMemo(() => calculatePerformanceMetrics(quickFilteredWorkItems), [quickFilteredWorkItems]);
+  const { total, completed, inProgress, avgCycleTime, p85CycleTime, comCycleTime } = useMemo(() => calculatePerformanceMetrics(quickFilteredWorkItems), [quickFilteredWorkItems]);
   const { openBugs, openIssues, avgResolutionTime } = useMemo(() => calculateQualityMetrics(quickFilteredWorkItems), [quickFilteredWorkItems]);
 
   // Comparison with previous period
@@ -528,7 +528,7 @@ const App = () => {
               <SummaryCard title="Total de Itens" value={total} onClick={() => setModalData({ title: 'Total de Itens', items: quickFilteredWorkItems, color: '#7FD320' })} />
               <SummaryCard title="Concluídos no Período" value={completed} onClick={() => setModalData({ title: 'Concluídos no Período', items: perfCompletedItems, color: '#64FFDA' })} />
               <SummaryCard title="Em Progresso" value={inProgress} onClick={() => setModalData({ title: 'Em Progresso', items: perfInProgressItems, color: '#47C5FB' })} />
-              <SummaryCard title="Cycle Time Médio" value={avgCycleTime} unit="dias" onClick={() => setModalData({ title: 'Itens usados no Cycle Time Médio', items: perfCompletedItems, color: '#FFB86C' })} />
+              <SummaryCard title="Cycle Time P85" value={p85CycleTime ?? '–'} unit="dias" subtitle={`média ${avgCycleTime} dias`} onClick={() => setModalData({ title: 'Itens usados no Cycle Time (concluídos que passaram pelo Doing)', items: comCycleTime, color: '#FFB86C' })} />
               <SummaryCard title="Taxa de Conclusão" value={`${total > 0 ? Math.round((completed / total) * 100) : 0}%`} onClick={() => setModalData({ title: 'Concluídos no Período', items: perfCompletedItems, color: '#64FFDA' })} />
             </div>
             {/* Comparison with previous period */}

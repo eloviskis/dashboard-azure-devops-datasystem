@@ -145,7 +145,7 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
                 <div className="flex flex-wrap gap-2 mt-1">
                   {item.assignedTo && <span className="text-ds-muted text-xs">&#x1F464; {item.assignedTo}</span>}
                   {item.state && <span className="text-ds-muted text-xs">&#x25CF; {item.state}</span>}
-                  {item.cycleTime != null && Number(item.cycleTime) > 0 && <span className="text-ds-muted text-xs">&#x23F1; {item.cycleTime}d CT</span>}
+                  {item.cycleTime != null && <span className="text-ds-muted text-xs">&#x23F1; {item.cycleTime}d CT</span>}
                   {item.priority && <span className="text-ds-muted text-xs">P{item.priority}</span>}
                 </div>
               </div>
@@ -224,14 +224,15 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
       const throughput = completed.length;
 
       // ── cycle time ─────────────────────────────────────────────────────
+      // 0 dia é válido (concluído em menos de um dia); sem item com cycle time = null, não 0.
       const ctSorted = completed
-        .map(i => Number(i.cycleTime) || 0)
-        .filter(v => v > 0)
+        .filter(i => i.cycleTime != null)
+        .map(i => Number(i.cycleTime))
         .sort((a, b) => a - b);
       const avgCT = ctSorted.length
         ? Math.round((ctSorted.reduce((a, b) => a + b, 0) / ctSorted.length) * 10) / 10
-        : 0;
-      const p85CT = percentile(ctSorted, 0.85);
+        : null;
+      const p85CT = ctSorted.length ? percentile(ctSorted, 0.85) : null;
 
       // ── lead time ──────────────────────────────────────────────────────
       const ltValues = completed
@@ -361,7 +362,7 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
 
   // fallback CT = avg of past 3 weeks (for projection label)
   const fallbackCT = useMemo(() => {
-    const vals = stats.slice(0, 3).map(s => s.avgCT).filter(v => v > 0);
+    const vals = stats.slice(0, 3).map(s => s.avgCT).filter((v): v is number => v != null);
     return vals.length
       ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10
       : null;
@@ -372,7 +373,7 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
   const chartData = stats.map(s => ({
     name: s.shortLabel,
     throughput: s.throughput,
-    ct: s.avgCT || null,
+    ct: s.avgCT,
     lt: s.avgLT || null,
     wip: s.wip,
   }));
@@ -548,9 +549,9 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
                 {stats.map((s, i) => {
                   const prev = i > 0 ? stats[i - 1].avgCT : null;
                   return (
-                    <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.avgCT > 0 ? 'cursor-pointer hover:bg-blue-500/5' : ''}`}
-                      onClick={() => s.avgCT > 0 && openModal(`⏱️ Cycle Time — ${s.label}`, s.completedItems.filter(x => (Number(x.cycleTime) || 0) > 0))}>
-                      {s.avgCT > 0
+                    <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.avgCT != null ? 'cursor-pointer hover:bg-blue-500/5' : ''}`}
+                      onClick={() => s.avgCT != null && openModal(`⏱️ Cycle Time — ${s.label}`, s.completedItems.filter(x => x.cycleTime != null))}>
+                      {s.avgCT != null
                         ? <><span className="text-ds-light-text font-bold text-2xl">{s.avgCT}</span><span className="text-ds-muted text-xs ml-0.5">d</span>
                             {prev !== null && prev > 0 && <TrendIcon curr={s.avgCT} prev={prev} higherIsBetter={false} />}</>
                         : <span className="text-ds-muted">—</span>}
@@ -558,9 +559,9 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
                   );
                 })}
                 <td className="text-center px-4 py-3 text-ds-muted text-sm">
-                  {currentWeek.avgCT > 0
+                  {currentWeek.avgCT != null
                     ? <>{currentWeek.avgCT}<span className="text-xs ml-0.5">d</span></>
-                    : fallbackCT
+                    : fallbackCT != null
                       ? <span className="text-ds-muted text-xs">~{fallbackCT}d <span className="text-[10px]">(média 3 sem.)</span></span>
                       : '—'}
                 </td>
@@ -575,9 +576,9 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
                 {stats.map((s, i) => {
                   const prev = i > 0 ? stats[i - 1].p85CT : null;
                   return (
-                    <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.p85CT > 0 ? 'cursor-pointer hover:bg-blue-500/5' : ''}`}
-                      onClick={() => s.p85CT > 0 && openModal(`📊 P85 CT — ${s.label}`, s.completedItems.filter(x => (Number(x.cycleTime) || 0) > 0))}>
-                      {s.p85CT > 0
+                    <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.p85CT != null ? 'cursor-pointer hover:bg-blue-500/5' : ''}`}
+                      onClick={() => s.p85CT != null && openModal(`📊 P85 CT — ${s.label}`, s.completedItems.filter(x => x.cycleTime != null))}>
+                      {s.p85CT != null
                         ? <><span className="text-ds-light-text font-bold text-2xl">{s.p85CT}</span><span className="text-ds-muted text-xs ml-0.5">d</span>
                             {prev !== null && prev > 0 && <TrendIcon curr={s.p85CT} prev={prev} higherIsBetter={false} />}</>
                         : <span className="text-ds-muted">—</span>}
@@ -585,7 +586,7 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
                   );
                 })}
                 <td className="text-center px-4 py-3 text-ds-muted text-sm">
-                  {currentWeek.p85CT > 0 ? <>{currentWeek.p85CT}<span className="text-xs ml-0.5">d</span></> : '—'}
+                  {currentWeek.p85CT != null ? <>{currentWeek.p85CT}<span className="text-xs ml-0.5">d</span></> : '—'}
                 </td>
               </tr>
 

@@ -139,7 +139,7 @@ const pct = (parte, total) =>
 // - só Issue e User Story;
 // - Fluxo = ativo ÷ (ativo + fila) em cada item, depois a média. Ativo = Desenvolvendo (Active) e Testando QA;
 //   fila = Aguardando/Fazendo code review e Aguardando QA. "Para Desenvolver" é To Do na GetNaves: fica fora;
-// - Cycle Time = dias corridos do início do Doing até a conclusão (cicloDias, ver painelPorTimeDigest.js).
+// - Cycle Time = dias corridos do início do Doing até a conclusão (cycleTime, ver datasDoCiclo em painelPorTimeDigest.js).
 // Estados em minúsculo para casar com timeInStatusDays. Itens sem tempo nesses estados não entram no Fluxo.
 // "Testing"/"CodeReview" (sem espaço) são nomes de coluna que Boltz/Tático/Estratégico usam e Sustentação
 // não — mesmo sentido de "Testando QA"/code review, só com grafia diferente (confirmado no banco em 2026-10-28).
@@ -195,7 +195,7 @@ function buildPainelMensal(items, buckets, timesFiltro) {
       // Fluxo de Eficiência (média, item a item) e Cycle Time (P85, dias corridos desde o Doing): só Issue e User Story
       const fluxoCt = noPeriodo.filter(i => TIPOS_FLUXO_CT.includes(i.type));
       fluxo.push(media(fluxoCt.map(eficienciaItem).filter((v) => v !== null)));
-      cycle.push(p85(fluxoCt.map(i => i.cicloDias).filter((v) => typeof v === 'number')));
+      cycle.push(p85(fluxoCt.map(i => i.cycleTime).filter((v) => typeof v === 'number')));
 
       // Bugs Produção: Issues criadas no período, no critério da gestão (bugProducao)
       const issuesPeriodo = issuesTime.filter(i => dentroDoPeriodo(i.createdDate, b));
@@ -205,10 +205,11 @@ function buildPainelMensal(items, buckets, timesFiltro) {
       // Índice de Retrabalho: bugs internos abertos no período (quando o QA pegou)
       retrabalho.push(bugsInternos.filter(i => dentroDoPeriodo(i.createdDate, b)).length);
 
-      // P0 concluídos do período com Cycle Time preenchido: base da Quantidade de P0 e do SLA P0 (dentro de 7 dias)
-      const p0 = noPeriodo.filter(isP0).filter(i => typeof i.cycleTime === 'number');
+      // P0 concluídos do período com Cycle Time preenchido: base da Quantidade de P0 e do SLA P0 (dentro de 7 dias).
+      // cycleTimeSlaP0, não cycleTime: é a regra antiga (desde a ativação) que bate com a planilha no SLA P0.
+      const p0 = noPeriodo.filter(isP0).filter(i => typeof i.cycleTimeSlaP0 === 'number');
       qtdP0.push(p0.length);
-      slaP0.push(pct(p0.filter(i => i.cycleTime <= SLA_P0_DIAS).length, p0.length));
+      slaP0.push(pct(p0.filter(i => i.cycleTimeSlaP0 <= SLA_P0_DIAS).length, p0.length));
     }
 
     porTime.fluxo[team] = fluxo;

@@ -156,7 +156,7 @@ const MetasDashboard: React.FC<MetasDashboardProps> = ({ data, periodDays }) => 
       });
 
       const throughput = completedInWeek.length;
-      const cycleTimeItems = completedInWeek.filter(i => i.cycleTime != null && (i.cycleTime as number) > 0);
+      const cycleTimeItems = completedInWeek.filter(i => i.cycleTime != null);
       const leadTimeItems = completedInWeek.filter(i => i.leadTime != null && (i.leadTime as number) > 0);
       const bugItems = completedInWeek.filter(i => i.type === 'Bug');
       const cycleTimes = cycleTimeItems.map(i => i.cycleTime as number);
@@ -195,7 +195,7 @@ const MetasDashboard: React.FC<MetasDashboardProps> = ({ data, periodDays }) => 
       });
 
       const throughput = completedInPeriod.length;
-      const cycleTimeItems = completedInPeriod.filter(i => i.cycleTime != null && (i.cycleTime as number) > 0);
+      const cycleTimeItems = completedInPeriod.filter(i => i.cycleTime != null);
       const leadTimeItems = completedInPeriod.filter(i => i.leadTime != null && (i.leadTime as number) > 0);
       const bugItems = completedInPeriod.filter(i => i.type === 'Bug');
       const avgCT = cycleTimeItems.length > 0 ? cycleTimeItems.reduce((a, b) => a + (b.cycleTime as number), 0) / cycleTimeItems.length : 0;
@@ -220,7 +220,7 @@ const MetasDashboard: React.FC<MetasDashboardProps> = ({ data, periodDays }) => 
   const currentMetrics = useMemo(() => {
     const completed = teamData.filter(i => COMPLETED_STATES.includes(i.state));
     const totalCompleted = completed.length;
-    const ctItems = completed.filter(i => i.cycleTime != null && (i.cycleTime as number) > 0);
+    const ctItems = completed.filter(i => i.cycleTime != null);
     const ltItems = completed.filter(i => i.leadTime != null && (i.leadTime as number) > 0);
     const bugItems = completed.filter(i => i.type === 'Bug');
 
@@ -568,7 +568,7 @@ const MetasDashboard: React.FC<MetasDashboardProps> = ({ data, periodDays }) => 
           const completed = items.filter(i => COMPLETED_STATES.includes(i.state));
           const weeks = Math.max(periodDays / 7, 1);
           const tp = Math.round((completed.length / weeks) * 10) / 10;
-          const cts = completed.filter(i => i.cycleTime != null && (i.cycleTime as number) > 0).map(i => i.cycleTime as number);
+          const cts = completed.filter(i => i.cycleTime != null).map(i => i.cycleTime as number);
           const lts = completed.filter(i => i.leadTime != null && (i.leadTime as number) > 0).map(i => i.leadTime as number);
           const bugs = completed.filter(i => i.type === 'Bug').length;
           const ct = cts.length > 0 ? Math.round((cts.reduce((a, b) => a + b, 0) / cts.length) * 10) / 10 : 0;

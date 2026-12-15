@@ -31,10 +31,11 @@ export interface WorkItem {
   storyPoints?: number | null;
   tags?: string | string[];
   url?: string;
+  // Cycle time oficial, em toda a ferramenta (critério da GetNaves): dias completos da primeira entrada no Doing até a
+  // primeira conclusão. Vazio quando o item nunca passou pelo Doing; 0 = concluído em menos de um dia.
   cycleTime?: number | null;
-  // Cycle Time do Painel por Time: dias corridos do início do Doing até a primeira conclusão (critério da GetNaves),
-  // preenchido pelo painel a partir de /api/painel-time/ciclo. Não substitui cycleTime.
-  cicloDias?: number | null;
+  // Regra antiga (ativação → conclusão, arredondada para cima), só para o SLA P0 do Painel: é como bate com a planilha.
+  cycleTimeSlaP0?: number | null;
   leadTime?: number | null;
   age?: number;
   // Campos customizados e outros

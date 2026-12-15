@@ -184,30 +184,12 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
     return months;
   }, []);
 
-  // Filter completed items - com fallback para cycleTime
-  const completedItems = useMemo(() => {
-    return data.filter(item => {
-      if (!COMPLETED_STATES.includes(item.state)) return false;
-      if (!item.closedDate) return false;
-      if (selectedTeam !== 'all' && item.team !== selectedTeam) return false;
-      // Aceita se tem cycleTime ou se tem createdDate para calcular
-      const hasCycleTime = item.cycleTime != null;
-      const canCalculate = item.createdDate != null;
-      if (!hasCycleTime && !canCalculate) return false;
-      return true;
-    }).map(item => {
-      // Calcular cycleTime se não existir
-      if (item.cycleTime == null && item.createdDate && item.closedDate) {
-        const created = new Date(item.createdDate);
-        const closed = new Date(item.closedDate);
-        const ct = Math.ceil((closed.getTime() - created.getTime()) / (1000 * 60 * 60 * 24));
-        return { ...item, cycleTime: isValidCycleTime(ct) ? ct : null };
-      }
-      return item;
-      // Descarta (não zera) cycle times inválidos vindos do backend ou do recálculo acima — um valor
-      // negativo/absurdo não deve virar um "0 dias" que parece dado real.
-    }).filter(item => isValidCycleTime(item.cycleTime));
-  }, [data, selectedTeam]);
+  // Concluídos com cycle time. Sem fallback criado → fechado: item que nunca passou pelo Doing não tem cycle time
+  // (o que saía dali era lead time). Valor negativo/absurdo é descartado, não vira um "0 dias" com cara de dado real.
+  const completedItems = useMemo(() => data.filter(item =>
+    COMPLETED_STATES.includes(item.state) && item.closedDate &&
+    (selectedTeam === 'all' || item.team === selectedTeam) && isValidCycleTime(item.cycleTime)
+  ), [data, selectedTeam]);
 
   // Get date range based on period
   const dateRange = useMemo(() => {
@@ -476,17 +458,8 @@ const CycleTimeAnalyticsDashboard: React.FC<CycleTimeAnalyticsDashboardProps> = 
     
     if (allCompleted.length === 0) return [];
 
-    // Helper function to calculate cycle time with fallback
-    const getCycleTime = (item: typeof data[0]) => {
-      if (item.cycleTime != null) return item.cycleTime as number;
-      if (item.createdDate && item.closedDate) {
-        const created = new Date(item.createdDate);
-        const closed = new Date(item.closedDate);
-        const ct = Math.ceil((closed.getTime() - created.getTime()) / (1000 * 60 * 60 * 24));
-        return ct >= 0 && ct < 1000 ? ct : null;
-      }
-      return null;
-    };
+    // Sem fallback criado → fechado (ver completedItems)
+    const getCycleTime = (item: typeof data[0]) => (isValidCycleTime(item.cycleTime) ? item.cycleTime : null);
 
     if (historyGroupMode === 'weekly') {
       try {

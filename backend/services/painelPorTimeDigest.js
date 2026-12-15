@@ -42,28 +42,43 @@ function buildBuckets(now = new Date()) {
 
 const calcularDiasEntre = (ini, fim) => (!ini || !fim ? null : Math.ceil((new Date(fim) - new Date(ini)) / DIA_MS));
 
-// Cycle Time do Painel por Time, na configuração da GetNaves (decisão do usuário em 2026-11-24, config da aba
-// "conf e Filtros Tatico" da planilha): dias corridos completos entre a primeira entrada no Doing e a primeira
-// conclusão. Item que nunca passou pelo Doing (fechado direto, cancelado) fica sem Cycle Time. Usado também pelo
-// endpoint /api/painel-time/ciclo (server.js), de onde a tela tira o mesmo número.
+// Cycle Time na configuração da GetNaves (decisão do usuário em 2026-11-24, config da aba "conf e Filtros Tatico" da
+// planilha): dias corridos completos entre a primeira entrada no Doing e a primeira conclusão. Item que nunca passou
+// pelo Doing (fechado direto, cancelado) fica sem Cycle Time. Estados comparados em minúsculo: "Aguardando Code
+// Review" também aparece com maiúsculas no Azure.
 const ESTADOS_DOING = ['Active', 'Aguardando code review', 'Fazendo code review', 'Aguardando QA', 'Testando QA', 'Testing', 'CodeReview'];
+const DOING = ESTADOS_DOING.map((e) => e.toLowerCase());
 function cicloDias(inicio, fim) {
   if (!inicio || !fim) return null;
   const ms = new Date(fim) - new Date(inicio);
   return Number.isNaN(ms) || ms < 0 ? null : Math.floor(ms / DIA_MS);
 }
 
-// Mesmo merge que PainelMensalDashboard.tsx faz no frontend (data.map + ciclo.get(id)): só sobrescreve
-// closedDate quando existe transição pra Finished/Resolved/Closed (c.fim); senão, cai no mesmo fallback que
-// /api/items já usa. cycleTime (dias corridos, usado no SLA P0) nunca é sobrescrito pelo "fim" — vem sempre de
-// first_activation_date, igual a /api/items.
+// Datas e tempos de um item numa regra só para a ferramenta inteira: /api/items e os e-mails quinzenal e semanal.
+// A linha precisa de inicio_doing (primeira entrada no Doing), que as consultas tiram desta CTE:
+//   doing AS (SELECT work_item_id, MIN(entered_at) AS inicio_doing FROM work_item_state_transitions
+//             WHERE lower(state) = ANY(DOING) GROUP BY work_item_id)
+// - closedDate: a primeira conclusão (effective_closed_date = primeira entrada em Finished, Resolved ou Closed, ver
+//   services/stateHistory.js); sem esse histórico, o closed_date do Azure;
+// - cycleTime: regra da GetNaves (cicloDias). O antigo "criado → fechado" de quem nunca passou pelo Doing era lead time;
+// - cycleTimeSlaP0: a regra antiga (ativação → conclusão, dias arredondados para cima; sem ativação, desde a criação).
+//   Só o SLA P0 do Painel usa: é assim que ele bate com a planilha;
+// - leadTime: criação → conclusão, dias arredondados para cima.
+function datasDoCiclo(row) {
+  const closedDate = row.effective_closed_date || row.closed_date || null;
+  return {
+    closedDate,
+    cycleTime: cicloDias(row.inicio_doing, closedDate),
+    cycleTimeSlaP0: calcularDiasEntre(row.first_activation_date, closedDate) ?? calcularDiasEntre(row.created_date, closedDate),
+    leadTime: calcularDiasEntre(row.created_date, closedDate),
+  };
+}
+
 function montarWorkItem(row) {
-  const effectiveClosedDate = row.effective_closed_date || row.closed_date || null;
-  const cycleTime = calcularDiasEntre(row.first_activation_date, effectiveClosedDate);
-  const closedDate = row.fim != null ? row.fim : effectiveClosedDate;
+  const { closedDate, cycleTime, cycleTimeSlaP0 } = datasDoCiclo(row);
   return {
     team: row.team, type: row.type, state: row.state, priority: row.priority,
-    createdDate: row.created_date, closedDate, cycleTime, cicloDias: cicloDias(row.inicio, row.fim),
+    createdDate: row.created_date, closedDate, cycleTime, cycleTimeSlaP0,
     timeInStatusDays: row.time_in_status_days || undefined,
     baseVersion: row.base_version, deliveredVersion: row.delivered_version, rootCauseVersion: row.root_cause_version,
     tags: row.tags,
@@ -73,12 +88,9 @@ function montarWorkItem(row) {
 
 async function buscarItensDoPainel(sql, times) {
   const rows = await sql`
-    WITH ciclo AS (
-      SELECT t.work_item_id AS id,
-        MIN(t.entered_at) FILTER (WHERE t.state IN ('Finished', 'Resolved', 'Closed')) AS fim,
-        MIN(t.entered_at) FILTER (WHERE t.state = ANY(${ESTADOS_DOING})) AS inicio
-      FROM work_item_state_transitions t
-      GROUP BY t.work_item_id
+    WITH doing AS (
+      SELECT work_item_id, MIN(entered_at) AS inicio_doing FROM work_item_state_transitions
+      WHERE lower(state) = ANY(${DOING}) GROUP BY work_item_id
     )
     SELECT
       w.team, w.type, w.state, w.priority,
@@ -87,9 +99,9 @@ async function buscarItensDoPainel(sql, times) {
       w.time_in_status_days,
       w.base_version, w.delivered_version, w.root_cause_version, w.tags,
       w.custom_type, w.tipo_cliente,
-      c.fim, c.inicio
+      d.inicio_doing
     FROM work_items w
-    LEFT JOIN ciclo c ON c.id = w.work_item_id
+    LEFT JOIN doing d ON d.work_item_id = w.work_item_id
     WHERE w.team = ANY(${times}) AND w.created_date IS NOT NULL
   `;
   return rows.map(montarWorkItem);
@@ -200,8 +212,8 @@ async function runPainelPorTimeDigestIfDue(sql) {
 }
 
 module.exports = {
-  ESTADOS_DOING,
-  cicloDias,
+  DOING,
+  datasDoCiclo,
   REPORT_KEY,
   deveEnviar,
   buildBuckets,
