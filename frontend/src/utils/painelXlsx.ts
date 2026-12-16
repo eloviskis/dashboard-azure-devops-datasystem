@@ -291,10 +291,13 @@ export async function montarPainelXlsx(painel: PainelMensal, metas: MetasPainel,
       }
       const faixa = l.meta ? metas[l.meta] : null;
       const cor = (v: number | null) => (faixa && temMeta(faixa) ? corDaFaixa(v, faixa) : undefined);
-      // % no SLA, número inteiro nas contagens do Azure; lançamento manual no formato geral (Escalações têm decimais)
+      // % no SLA, número inteiro nas contagens do Azure; lançamento manual inteiro no formato geral e, com decimais
+      // (Escalações), em 2 casas, como na tela
       const formato = l.unidade === '%' ? '0.0"%"' : l.campo ? undefined : '0';
       celula(ws, r, X0, emGrupo ? l.rotulo : l.rotulo.toUpperCase(), { alinhar: 'left', negrito: !emGrupo });
-      l.valores.forEach((v, i) => celula(ws, r, X0 + 1 + i, v ?? '', { formato, cor: cor(v) }));
+      l.valores.forEach((v, i) => celula(ws, r, X0 + 1 + i, v ?? '', {
+        formato: formato ?? (v === null || Number.isInteger(v) ? undefined : '0.00'), cor: cor(v),
+      }));
       celula(ws, r, X0 + P + 1, l.variacao ?? '', { formato: '0%' });
       celula(ws, r, X0 + P + 2, l.media ?? '', { formato: l.unidade === '%' ? '0.0"%"' : undefined });
       celula(ws, r, ultima, faixa && temMeta(faixa) ? textoFaixa(faixa, l.unidade) : '—');

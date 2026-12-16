@@ -136,7 +136,7 @@ assert.equal(ws4.getCell(linha4, 4 + P + 2).value, '≤ 2');
 assert.equal(ws4.getCell(linha4 - 6, 4 + P + 2).value, 'META', 'cabeçalho META no bloco do departamento');
 
 // Indicadores da Gestão (modo mensal): seção no fim da aba, com a VAR. e a MÉDIA da tela e a cor pela meta mensal.
-const gestao = indicadoresGestao(items, meses, { '2026-02': { escTop3: 9 }, '2026-03': { escTop3: 6 } }, {}, new Date(2026, 3, 15));
+const gestao = indicadoresGestao(items, meses, { '2026-02': { escTop3: 9 }, '2026-03': { escTop3: 6, escGcFranquia: 89 / 51 } }, {}, new Date(2026, 3, 15));
 const ws5 = await lerAba(await montarPainelXlsx(p, METAS_PADRAO, undefined, gestao));
 const linhaEm = (aba, texto, depois = 0) => {
   let achado = null;
@@ -154,6 +154,9 @@ assert.equal(ws5.getCell(top3, 4 + 1 + MAR_IDX).font.color.argb, 'FF008000', 'ma
 assert.deepEqual([4 + P + 1, 4 + P + 2, 4 + P + 3].map(c => ws5.getCell(top3, c).value), [-0.333, 7.5, '≤ 8'], 'VAR. mar x fev, MÉDIA e META');
 assert.equal(ws5.getCell(linhaEm(ws5, 'THROUGHPUT GERAL', topo5), 4 + 1 + MAR_IDX).value, 3, 'as 3 Issues concluídas em março (Bug não entra)');
 assert.equal(ws5.getCell(linhaEm(ws5, 'BUGS — CRITÉRIO DA GESTÃO', topo5), 4 + 1 + MAR_IDX).value, 1, 'a Correção de cliente da Boltz');
+const gcFranquia = ws5.getCell(linhaEm(ws5, 'Grandes Contas + Franquia', topo5), 4 + 1 + MAR_IDX);
+assert.deepEqual([gcFranquia.value, gcFranquia.numFmt], [89 / 51, '0.00'], 'lançamento com dízima: o valor completo na célula, exibido com 2 casas');
+assert.notEqual(ws5.getCell(top3, 4 + 1 + MAR_IDX).numFmt, '0.00', 'lançamento inteiro fica no formato geral');
 let semGestao = false;
 ws.eachRow((row) => { if (row.getCell(4).value === 'INDICADORES DA GESTÃO') semGestao = true; });
 assert.equal(semGestao, false, 'sem os dados da gestão (modo semanal/quinzenal), a seção não sai');

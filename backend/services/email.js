@@ -327,7 +327,11 @@ function weeklyTeamReportEmail({ closedWeekLabel, currentWeekLabel, ranking, tea
 // — este template só formata, não decide nada de domínio (mesmo papel dos outros templates do arquivo).
 function painelPorTimeDigestEmail({ periodoAnteriorLabel, periodoAtualLabel, times, insight }) {
   const CORES = { verde: '#16a34a', vermelho: '#dc2626', cinza: '#6b7280' };
-  const formatar = (v, unidade) => (v === null || v === undefined ? '—' : `${v}${unidade}`);
+  // 2 casas no máximo, como na tela (lançamentos manuais vêm com a dízima da planilha, ex.: 1.7450980392156863)
+  const formatar = (v, unidade) => {
+    if (v === null || v === undefined) return '—';
+    return `${typeof v === 'number' ? Math.round(v * 100) / 100 : v}${unidade}`;
+  };
 
   const insightBlock = insight ? `
     <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:14px 16px; margin-bottom:20px;">
