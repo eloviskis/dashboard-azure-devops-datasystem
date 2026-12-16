@@ -1,7 +1,7 @@
 // Exporta o Painel por Time no layout da aba "Validado" da planilha de gestão: uma aba só, blocos por time
 // (dois lado a lado), médias e resumos como fórmulas, e fonte verde/vermelha conforme a meta.
 import type { CellValue, Workbook, Worksheet } from 'exceljs';
-import type { Faixa, MetasPainel, MetricKey, PainelMensal } from './painelMensal.ts';
+import type { Faixa, IndicadoresGestao, MetasPainel, MetricKey, PainelMensal } from './painelMensal.ts';
 import { dentroDaFaixa, faixaDoTime, metricasDoTime, normalizarTime, temMeta, textoFaixa } from './painelMensal.ts';
 
 // Ordem e nomes da planilha. Times fora dela entram depois, em ordem alfabética.
@@ -77,7 +77,9 @@ const METRICAS_BLOCO: { key: MetricKey; rotulo: string; formato: string; unidade
 const LINHAS_POR_PAR = METRICAS_BLOCO.length + 3;
 
 // timesDepto: times do departamento escolhidos na tela (sem = os 5), para o bloco do Índice do Departamento.
-export async function montarPainelXlsx(painel: PainelMensal, metas: MetasPainel, timesDepto?: string[]): Promise<Workbook> {
+// gestao: Indicadores da Gestão (só no modo mensal), no fim da aba.
+export async function montarPainelXlsx(painel: PainelMensal, metas: MetasPainel, timesDepto?: string[],
+  gestao?: IndicadoresGestao): Promise<Workbook> {
   // mod.default funciona no Node (CJS); no navegador o Vite já expõe Workbook direto no módulo
   const mod = await import('exceljs');
   const ExcelJS = (mod.default ?? mod) as unknown as typeof import('exceljs');
@@ -267,6 +269,43 @@ export async function montarPainelXlsx(painel: PainelMensal, metas: MetasPainel,
   celula(ws, r, X0 + P + 1, formulaMedia([`${letra(X0 + 1)}${r}:${letra(X0 + P)}${r}`], media(gestaoDepto)), { formato: '0.0', negrito: true });
   celula(ws, r, X0 + P + 2, textoFaixa(metas.departamentoGestao, ''));
   r++;
+
+  // 5) INDICADORES DA GESTÃO: layout da aba "Indicadores 2026" (meses, VAR., MÉDIA e META), com os mesmos números da
+  // tela: VAR. e MÉDIA só dos meses completos; o mês em andamento leva * no cabeçalho.
+  if (gestao) {
+    r++;
+    const ultima = X0 + P + 3;
+    ws.mergeCells(r, X0, r, ultima);
+    celula(ws, r, X0, 'INDICADORES DA GESTÃO', { negrito: true, tamanho: 12, cor: BRANCO, fundo: AZUL_ESCURO });
+    r++;
+    ['Indicador', ...painel.labels.map((lab, i) => `${lab}${gestao.emAndamento[i] ? '*' : ''}`), 'VAR.', 'MÉDIA', 'META']
+      .forEach((t, i) => celula(ws, r, X0 + i, t, { negrito: true, fundo: AZUL_CLARO, alinhar: i === 0 ? 'left' : 'center' }));
+    r++;
+    const tamanho = (g: string) => gestao.linhas.filter(l => l.grupo === g).length;
+    gestao.linhas.forEach((l, n) => {
+      const emGrupo = tamanho(l.grupo) > 1;
+      if (emGrupo && gestao.linhas[n - 1]?.grupo !== l.grupo) {
+        ws.mergeCells(r, X0, r, ultima);
+        celula(ws, r, X0, l.grupo.toUpperCase(), { negrito: true, alinhar: 'left' });
+        r++;
+      }
+      const faixa = l.meta ? metas[l.meta] : null;
+      const cor = (v: number | null) => (faixa && temMeta(faixa) ? corDaFaixa(v, faixa) : undefined);
+      // % no SLA, número inteiro nas contagens do Azure; lançamento manual no formato geral (Escalações têm decimais)
+      const formato = l.unidade === '%' ? '0.0"%"' : l.campo ? undefined : '0';
+      celula(ws, r, X0, emGrupo ? l.rotulo : l.rotulo.toUpperCase(), { alinhar: 'left', negrito: !emGrupo });
+      l.valores.forEach((v, i) => celula(ws, r, X0 + 1 + i, v ?? '', { formato, cor: cor(v) }));
+      celula(ws, r, X0 + P + 1, l.variacao ?? '', { formato: '0%' });
+      celula(ws, r, X0 + P + 2, l.media ?? '', { formato: l.unidade === '%' ? '0.0"%"' : undefined });
+      celula(ws, r, ultima, faixa && temMeta(faixa) ? textoFaixa(faixa, l.unidade) : '—');
+      r++;
+    });
+    const comparacao = gestao.anterior !== null && gestao.atual !== null
+      ? `VAR. = ${painel.labels[gestao.atual]} x ${painel.labels[gestao.anterior]}. ` : '';
+    ws.getCell(r, X0).value = `${comparacao}${gestao.emAndamento.some(Boolean) ? '* mês em andamento: fica fora da VAR. e da MÉDIA.' : ''}`;
+    ws.getCell(r, X0).font = { name: FONTE, size: 9, italic: true };
+    r++;
+  }
 
   // Larguras: rótulos largos, períodos estreitos, META com espaço para o texto da faixa
   for (let c = 1; c <= X1 + LARGURA; c++) ws.getColumn(c).width = 11;

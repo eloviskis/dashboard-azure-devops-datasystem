@@ -2,7 +2,7 @@
 // Gera o xlsx em memória, lê de volta e confere layout, valores, cores pela meta e fórmulas.
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
-import { buildPainelMensal, METAS_PADRAO } from './painelMensal.ts';
+import { buildPainelMensal, indicadoresGestao, METAS_PADRAO } from './painelMensal.ts';
 import { getPeriodBuckets } from './periodGrouping.ts';
 import { montarPainelXlsx } from './painelXlsx.ts';
 
@@ -135,4 +135,27 @@ assert.equal(ws4.getCell(linha4 + 1, 4 + 1 + MAR_IDX).font.color.argb, 'FF008000
 assert.equal(ws4.getCell(linha4, 4 + P + 2).value, '≤ 2');
 assert.equal(ws4.getCell(linha4 - 6, 4 + P + 2).value, 'META', 'cabeçalho META no bloco do departamento');
 
-console.log('✅ painelXlsx: aba única Validado, blocos por time, valores, cores pela meta, fórmulas e índice do departamento (com escolha de times e meta) OK');
+// Indicadores da Gestão (modo mensal): seção no fim da aba, com a VAR. e a MÉDIA da tela e a cor pela meta mensal.
+const gestao = indicadoresGestao(items, meses, { '2026-02': { escTop3: 9 }, '2026-03': { escTop3: 6 } }, {}, new Date(2026, 3, 15));
+const ws5 = await lerAba(await montarPainelXlsx(p, METAS_PADRAO, undefined, gestao));
+const linhaEm = (aba, texto, depois = 0) => {
+  let achado = null;
+  aba.eachRow((row, n) => { if (achado === null && n > depois && row.getCell(4).value === texto) achado = n; });
+  assert.notEqual(achado, null, `"${texto}" não encontrado`);
+  return achado;
+};
+const topo5 = linhaEm(ws5, 'INDICADORES DA GESTÃO');
+assert.deepEqual([4 + P + 1, 4 + P + 2, 4 + P + 3].map(c => ws5.getCell(topo5 + 1, c).value), ['VAR.', 'MÉDIA', 'META']);
+const top3 = linhaEm(ws5, 'Grandes Contas (TOP3)', topo5);
+assert.equal(ws5.getCell(top3 - 2, 4).value, 'ESCALAÇÕES FUNCIONAIS', 'cabeçalho do grupo acima das linhas');
+assert.equal(ws5.getCell(top3, 4 + 1 + MAR_IDX).value, 6);
+assert.equal(ws5.getCell(top3, 4 + 1 + 1).font.color.argb, 'FFC00000', 'fev: 9 acima da meta ≤ 8, vermelho');
+assert.equal(ws5.getCell(top3, 4 + 1 + MAR_IDX).font.color.argb, 'FF008000', 'mar: 6 dentro, verde');
+assert.deepEqual([4 + P + 1, 4 + P + 2, 4 + P + 3].map(c => ws5.getCell(top3, c).value), [-0.333, 7.5, '≤ 8'], 'VAR. mar x fev, MÉDIA e META');
+assert.equal(ws5.getCell(linhaEm(ws5, 'THROUGHPUT GERAL', topo5), 4 + 1 + MAR_IDX).value, 3, 'as 3 Issues concluídas em março (Bug não entra)');
+assert.equal(ws5.getCell(linhaEm(ws5, 'BUGS — CRITÉRIO DA GESTÃO', topo5), 4 + 1 + MAR_IDX).value, 1, 'a Correção de cliente da Boltz');
+let semGestao = false;
+ws.eachRow((row) => { if (row.getCell(4).value === 'INDICADORES DA GESTÃO') semGestao = true; });
+assert.equal(semGestao, false, 'sem os dados da gestão (modo semanal/quinzenal), a seção não sai');
+
+console.log('✅ painelXlsx: aba única Validado, blocos por time, valores, cores pela meta, fórmulas e índice do departamento (com escolha de times e meta) e Indicadores da Gestão OK');

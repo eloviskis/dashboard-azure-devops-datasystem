@@ -1,7 +1,7 @@
 // Check de painelPorTimeDigest.js — `node painelPorTimeDigest.check.js`. Só a lógica pura (sem banco):
 // o gate de 15 dias, a construção dos 2 baldes de período, as metas salvas no e-mail e a regra de datas (datasDoCiclo).
 const assert = require('node:assert/strict');
-const { deveEnviar, buildBuckets, carregarMetas, montarDadosEmail, datasDoCiclo } = require('./painelPorTimeDigest');
+const { deveEnviar, buildBuckets, carregarMetas, montarDadosEmail, datasDoCiclo, mesesCompletos, montarBlocoGestao } = require('./painelPorTimeDigest');
 const { METAS_PADRAO } = require('./painelMensal');
 
 const DIA_MS = 24 * 60 * 60 * 1000;
@@ -54,5 +54,22 @@ assert.equal(datasDoCiclo({ ...fechado, effective_closed_date: null }).cycleTime
   assert.equal(cycleDe(metas).cor, 'verde', 'faixa salva 5–8: CT 7 dentro');
   assert.equal(cycleDe(metas).metaTexto, 'entre 5 e 8d');
 
-  console.log('✅ painelPorTimeDigest: gate de 15 dias, buckets, metas salvas e datas do ciclo OK');
+  // Indicadores da Gestão: os 2 últimos meses completos no horário de Brasília. 01/12 às 2h UTC ainda é 30/11 lá,
+  // então novembro está em andamento e os meses são setembro e outubro.
+  const [set, out] = mesesCompletos(new Date('2026-12-01T02:00:00Z'));
+  assert.deepEqual([set.label, out.label], ['set/26', 'out/26']);
+  assert.deepEqual([out.start.toISOString(), out.end.toISOString()], ['2026-10-01T03:00:00.000Z', '2026-11-01T02:59:59.999Z'],
+    'outubro de 0h a 23h59 em Brasília');
+  const bloco = montarBlocoGestao([], { '2026-10': { escTop3: 6 }, '2026-11': { escTop3: 9 } }, null, METAS_PADRAO,
+    new Date('2026-12-15T12:00:00Z'));
+  assert.deepEqual(bloco.colunas, ['out/26', 'nov/26']);
+  const top3 = bloco.metricas.find(m => m.label === 'Escalações funcionais — Grandes Contas (TOP3)');
+  assert.deepEqual([top3.anterior, top3.atual, top3.cor, top3.metaTexto], [6, 9, 'vermelho', '≤ 8'], 'meta mensal: pinta');
+  assert.deepEqual(bloco.metricas.map(m => m.label),
+    ['Escalações funcionais — Grandes Contas (TOP3)', 'Bugs — critério da gestão', 'Throughput geral'],
+    'sem prazos de SLA nem Vigilante lançado, essas linhas não vão');
+  const { html } = require('./email').painelPorTimeDigestEmail({ periodoAnteriorLabel: 'a', periodoAtualLabel: 'b', times: [bloco], insight: null });
+  assert.ok(html.includes('>out/26</th>') && html.includes('>nov/26</th>'), 'o bloco mensal mostra os meses no cabeçalho');
+
+  console.log('✅ painelPorTimeDigest: gate de 15 dias, buckets, metas salvas, datas do ciclo e Indicadores da Gestão OK');
 })().catch(err => { console.error(err); process.exit(1); });

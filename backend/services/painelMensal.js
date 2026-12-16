@@ -36,6 +36,13 @@ const METAS_PADRAO = {
   departamentoGestao: { label: 'Bugs — critério da gestão', unidade: '', min: null, max: 100 }, // "80 e 100" da aba Validado; só o máximo
   departamentoFluxo: { label: 'Fluxo de Eficiência — média dos times', unidade: '%', min: 45, max: 50 },
   departamentoCycle: { label: 'Cycle Time — média dos times', unidade: 'd', min: 25, max: 34 },
+  // Indicadores da Gestão: coluna META da aba "Indicadores 2026". Escalações, menor é melhor; SLA, maior é melhor.
+  escGcFranquia: { label: 'Escalações — Grandes Contas + Franquia', unidade: '', min: null, max: 2 },
+  escTop3: { label: 'Escalações — Grandes Contas (TOP3)', unidade: '', min: null, max: 8 },
+  escConstance: { label: 'Escalações — Constance', unidade: '', min: null, max: 19 },
+  slaGeral: { label: 'SLA — Geral', unidade: '%', min: 80, max: null },
+  slaGrandesContas: { label: 'SLA — Grandes Contas', unidade: '%', min: 80, max: null },
+  slaConstance: { label: 'SLA — Constance', unidade: '%', min: 80, max: null },
 };
 
 // Tem limite em algum lado? Sem meta não pinta verde nem vermelho (dentroDaFaixa devolveria true).
@@ -159,8 +166,20 @@ const eficienciaItem = (item) => {
 // Índice do Departamento de Engenharia: Issues abertas no período pelos times do departamento (Sustentação,
 // Franquia/CTC, Tático, Wakanda e Boltz — os mesmos de TIMES_PADRAO_PAINEL), somadas. Só Issue (bug em produção);
 // Bug interno não entra. Fixo nesses times: não depende do filtro de times (decisão de 2026-11-26).
-const doDepartamento = (team) =>
-  TIMES_PADRAO_PAINEL.some(t => normalizarTime(t) === normalizarTime(team ?? ''));
+// Guardado por nome de time (são poucos): sem isso, cada chamada normalizava 6 nomes, por item e por período.
+const DEPTO_NORM = TIMES_PADRAO_PAINEL.map(normalizarTime);
+const ehDoDepartamento = new Map();
+const doDepartamento = (team) => {
+  const t = team ?? '';
+  if (!ehDoDepartamento.has(t)) ehDoDepartamento.set(t, DEPTO_NORM.includes(normalizarTime(t)));
+  return ehDoDepartamento.get(t);
+};
+
+// Throughput geral (nota "trazer throughput geral" da Indicadores_2026): itens concluídos pelos times do departamento,
+// só Issue, User Story e Eventuality, o escopo da GetNaves. Proposta de 2026-12-15, ainda a confirmar com a gestão.
+const TIPOS_THROUGHPUT = ['Issue', 'User Story', 'Eventuality'];
+const noThroughputGeral = (i) =>
+  COMPLETED_STATES.includes(i.state) && TIPOS_THROUGHPUT.includes(i.type) && doDepartamento(i.team);
 const issuesDoDepartamento = (items, b) =>
   items.filter(i => issueValida(i) && doDepartamento(i.team) && dentroDoPeriodo(i.createdDate, b));
 
@@ -278,6 +297,82 @@ function dentroDaFaixa(valor, faixa) {
   return true;
 }
 
+// ===== Indicadores da Gestão: aba "Indicadores 2026" da planilha Indicadores_2026.xlsx =====
+// Escalações e Vigilante vêm do helpdesk e entram por lançamento manual mensal (decisão de 2026-12-14). SLA por grupo
+// e throughput geral saem do Azure. BUGS é o critério da gestão (bugDeCliente).
+// Mapa de SLA: { [Tipo Cliente]: { grupo: 'grandesContas'|'constance'|null, prazoDias: number|null } }.
+// Lançamentos: { 'AAAA-MM': { [campo]: valor } }.
+const CAMPOS_ESCALACOES = [
+  ['escGcFranquia', 'Grandes Contas + Franquia', 'escGcFranquia'],
+  ['escTop3', 'Grandes Contas (TOP3)', 'escTop3'],
+  ['escConstance', 'Constance', 'escConstance'],
+];
+const CAMPOS_VIGILANTE = [
+  ['vigVencidos', 'Vencidos'], ['vigAVencer', 'A vencer'], ['vigNoPrazo', 'No prazo'], ['vigBacklog', 'Backlog Vigilante'],
+  ['vigEntradas', 'Entradas'], ['vigBacklogGeral', 'Backlog geral'], ['vigBacklogProjetado', 'Backlog projetado'],
+  ['vigEntradasGeral', 'Entradas geral'], ['vigRegistroProblemas', 'Registro de problemas'],
+];
+
+const DIA_MS = 24 * 60 * 60 * 1000;
+const chaveMes = (b) => `${b.start.getFullYear()}-${String(b.start.getMonth() + 1).padStart(2, '0')}`;
+
+// SLA de um período: Issues do departamento concluídas no período, de nível com prazo no mapa. No prazo = da abertura
+// à primeira conclusão em até prazoDias dias corridos (aceita fração: 0,5 = 12 h). Sem grupo = Geral (todos os níveis
+// com prazo). fora = as que estouraram o prazo (lista do modal).
+// ponytail: regra inicial (abertura → conclusão, dias corridos, times do departamento) até a gestão passar os prazos;
+// com eles, um script compara jan–out/26 com a planilha (ativação, dias úteis, todos os times) e fica a que bater.
+function slaDoPeriodo(items, b, mapa, grupo) {
+  const nivel = (i) => mapa[(i.tipoCliente ?? '').trim()];
+  const contados = items.filter(i => {
+    const n = nivel(i);
+    return typeof n?.prazoDias === 'number' && (!grupo || n.grupo === grupo) && issueValida(i) && doDepartamento(i.team)
+      && COMPLETED_STATES.includes(i.state) && dentroDoPeriodo(i.closedDate, b) && !!i.createdDate;
+  });
+  const fora = contados.filter(i => new Date(i.closedDate).getTime() - new Date(i.createdDate).getTime()
+    > nivel(i).prazoDias * DIA_MS);
+  return { pct: pct(contados.length - fora.length, contados.length), contados, fora };
+}
+
+// Uma linha por indicador, na ordem da planilha. Var. e Média deixam de fora o mês em andamento (a planilha o marca
+// com *): um mês pela metade pareceria queda no throughput e nos bugs.
+function indicadoresGestao(items, buckets, lancamentos, mapa, agora = new Date()) {
+  const emAndamento = buckets.map(b => b.end.getTime() > agora.getTime());
+  const completos = buckets.map((_, i) => i).filter(i => !emAndamento[i]);
+  const atual = completos.length ? completos[completos.length - 1] : null;
+  const anterior = completos.length > 1 ? completos[completos.length - 2] : null;
+  const linha = (grupo, rotulo, unidade, valores, extra = {}) => {
+    const nums = completos.map(i => valores[i]).filter(v => v !== null);
+    const a = anterior === null ? null : valores[anterior];
+    const b = atual === null ? null : valores[atual];
+    return {
+      grupo, rotulo, unidade, valores,
+      media: nums.length ? Math.round((nums.reduce((s, v) => s + v, 0) / nums.length) * 100) / 100 : null,
+      variacao: a === null || b === null || a === 0 ? null : Math.round((b / a - 1) * 1000) / 1000,
+      ...extra,
+    };
+  };
+  // Valor lançado: só número conta (a configuração vem da API; texto ou vazio vira "sem valor")
+  const manual = (grupo, [campo, rotulo, meta]) => linha(grupo, rotulo, '',
+    buckets.map(b => { const v = lancamentos[chaveMes(b)]?.[campo]; return typeof v === 'number' ? v : null; }), { campo, meta });
+  const sla = (rotulo, meta, grupo) => {
+    const r = buckets.map(b => slaDoPeriodo(items, b, mapa, grupo));
+    return linha('SLA', rotulo, '%', r.map(x => x.pct), { meta, listas: r.map(x => x.fora), base: r.map(x => x.contados.length) });
+  };
+  const bugs = buckets.map(b => issuesDoDepartamento(items, b).filter(bugDeCliente));
+  const concluidosDepto = items.filter(noThroughputGeral); // uma passada só: a regra normaliza o nome do time
+  const throughput = buckets.map(b => concluidosDepto.filter(i => dentroDoPeriodo(i.closedDate, b)));
+  return {
+    anterior, atual, emAndamento,
+    linhas: [
+      ...CAMPOS_ESCALACOES.map(c => manual('Escalações funcionais', c)),
+      sla('Geral', 'slaGeral'), sla('Grandes Contas', 'slaGrandesContas', 'grandesContas'), sla('Constance', 'slaConstance', 'constance'),
+      linha('Bugs', 'Bugs — critério da gestão', '', bugs.map(l => l.length), { meta: 'departamentoGestao', listas: bugs }),
+      linha('Throughput', 'Throughput geral', '', throughput.map(l => l.length), { listas: throughput }),
+      ...CAMPOS_VIGILANTE.map(c => manual('Vigilante', c)),
+    ],
+  };
+}
+
 module.exports = {
   METAS_PADRAO,
   TIMES_PLANILHA,
@@ -290,4 +385,6 @@ module.exports = {
   temMeta,
   textoFaixa,
   dentroDaFaixa,
+  slaDoPeriodo,
+  indicadoresGestao,
 };

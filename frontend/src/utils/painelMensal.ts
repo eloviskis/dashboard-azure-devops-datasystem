@@ -15,8 +15,10 @@ export interface MetaMetrica extends Faixa {
   porTime?: Record<string, Faixa>; // override por time
 }
 
-// Metas por time (MetricKey) + metas do Índice do Departamento de Engenharia (as duas linhas do total).
-export type MetaKey = MetricKey | 'departamento' | 'departamentoGestao' | 'departamentoFluxo' | 'departamentoCycle';
+// Metas por time (MetricKey) + metas do Índice do Departamento de Engenharia (as duas linhas do total) + metas dos
+// Indicadores da Gestão (Escalações e SLA).
+export type MetaKey = MetricKey | 'departamento' | 'departamentoGestao' | 'departamentoFluxo' | 'departamentoCycle'
+  | 'escGcFranquia' | 'escTop3' | 'escConstance' | 'slaGeral' | 'slaGrandesContas' | 'slaConstance';
 export type MetasPainel = Record<MetaKey, MetaMetrica>;
 
 // Faixas iniciais da planilha de gestão. Editáveis no painel (admin).
@@ -43,6 +45,13 @@ export const METAS_PADRAO: MetasPainel = {
   departamentoGestao: { label: 'Bugs — critério da gestão', unidade: '', min: null, max: 100 },
   departamentoFluxo: { label: 'Fluxo de Eficiência — média dos times', unidade: '%', min: 45, max: 50 },
   departamentoCycle: { label: 'Cycle Time — média dos times', unidade: 'd', min: 25, max: 34 },
+  // Indicadores da Gestão: coluna META da aba "Indicadores 2026". Escalações, menor é melhor; SLA, maior é melhor.
+  escGcFranquia: { label: 'Escalações — Grandes Contas + Franquia', unidade: '', min: null, max: 2 },
+  escTop3: { label: 'Escalações — Grandes Contas (TOP3)', unidade: '', min: null, max: 8 },
+  escConstance: { label: 'Escalações — Constance', unidade: '', min: null, max: 19 },
+  slaGeral: { label: 'SLA — Geral', unidade: '%', min: 80, max: null },
+  slaGrandesContas: { label: 'SLA — Grandes Contas', unidade: '%', min: 80, max: null },
+  slaConstance: { label: 'SLA — Constance', unidade: '%', min: 80, max: null },
 };
 
 // Tem limite em algum lado? Sem meta não pinta verde nem vermelho (dentroDaFaixa devolveria true).
@@ -161,8 +170,14 @@ export const eficienciaItem = (item: WorkItem): number | null => {
 // Índice do Departamento de Engenharia: Issues abertas no período pelos times do departamento (Sustentação,
 // Franquia/CTC, Tático, Wakanda e Boltz — os mesmos de TIMES_PADRAO_PAINEL), somadas. Só Issue (bug em produção);
 // Bug interno não entra. Fixo nesses times: não depende do filtro de times da tela (decisão de 2026-11-26).
-const doDepartamento = (team: string | null | undefined) =>
-  TIMES_PADRAO_PAINEL.some(t => normalizarTime(t) === normalizarTime(team ?? ''));
+// Guardado por nome de time (são poucos): sem isso, cada chamada normalizava 6 nomes, por item e por período.
+const DEPTO_NORM = TIMES_PADRAO_PAINEL.map(normalizarTime);
+const ehDoDepartamento = new Map<string, boolean>();
+const doDepartamento = (team: string | null | undefined) => {
+  const t = team ?? '';
+  if (!ehDoDepartamento.has(t)) ehDoDepartamento.set(t, DEPTO_NORM.includes(normalizarTime(t)));
+  return ehDoDepartamento.get(t) as boolean;
+};
 
 // Throughput geral (nota "trazer throughput geral" da Indicadores_2026): itens concluídos pelos times do departamento,
 // só Issue, User Story e Eventuality, o escopo da GetNaves. Proposta de 2026-12-15, ainda a confirmar com a gestão.
@@ -353,4 +368,104 @@ export function dentroDaFaixa(valor: number | null, faixa: Faixa): boolean | nul
   if (faixa.min !== null && valor < faixa.min) return false;
   if (faixa.max !== null && valor > faixa.max) return false;
   return true;
+}
+
+// ===== Indicadores da Gestão: aba "Indicadores 2026" da planilha Indicadores_2026.xlsx =====
+// Escalações e Vigilante vêm do helpdesk e entram por lançamento manual mensal (decisão de 2026-12-14). SLA por grupo
+// e throughput geral saem do Azure. BUGS é o critério da gestão (bugDeCliente).
+export type GrupoSla = 'grandesContas' | 'constance';
+// Prazo por nível de SLA (Tipo Cliente como vem do Azure, ex.: "1 - SLA ONE"). Nível sem prazo fica fora da conta.
+export type MapaSla = Record<string, { grupo: GrupoSla | null; prazoDias: number | null }>;
+// Valores lançados à mão: mês ('AAAA-MM') → campo (CAMPOS_ESCALACOES / CAMPOS_VIGILANTE) → valor.
+export type Lancamentos = Record<string, Record<string, number | null>>;
+
+export const CAMPOS_ESCALACOES: [string, string, MetaKey][] = [
+  ['escGcFranquia', 'Grandes Contas + Franquia', 'escGcFranquia'],
+  ['escTop3', 'Grandes Contas (TOP3)', 'escTop3'],
+  ['escConstance', 'Constance', 'escConstance'],
+];
+export const CAMPOS_VIGILANTE: [string, string][] = [
+  ['vigVencidos', 'Vencidos'], ['vigAVencer', 'A vencer'], ['vigNoPrazo', 'No prazo'], ['vigBacklog', 'Backlog Vigilante'],
+  ['vigEntradas', 'Entradas'], ['vigBacklogGeral', 'Backlog geral'], ['vigBacklogProjetado', 'Backlog projetado'],
+  ['vigEntradasGeral', 'Entradas geral'], ['vigRegistroProblemas', 'Registro de problemas'],
+];
+
+const DIA_MS = 24 * 60 * 60 * 1000;
+export const chaveMes = (b: PeriodBucket) => `${b.start.getFullYear()}-${String(b.start.getMonth() + 1).padStart(2, '0')}`;
+
+// SLA de um período: Issues do departamento concluídas no período, de nível com prazo no mapa. No prazo = da abertura
+// à primeira conclusão em até prazoDias dias corridos (aceita fração: 0,5 = 12 h). Sem grupo = Geral (todos os níveis
+// com prazo). fora = as que estouraram o prazo (lista do modal).
+// ponytail: regra inicial (abertura → conclusão, dias corridos, times do departamento) até a gestão passar os prazos;
+// com eles, um script compara jan–out/26 com a planilha (ativação, dias úteis, todos os times) e fica a que bater.
+export function slaDoPeriodo(items: WorkItem[], b: PeriodBucket, mapa: MapaSla, grupo?: GrupoSla) {
+  const nivel = (i: WorkItem) => mapa[(i.tipoCliente ?? '').trim()];
+  const contados = items.filter(i => {
+    const n = nivel(i);
+    return typeof n?.prazoDias === 'number' && (!grupo || n.grupo === grupo) && issueValida(i) && doDepartamento(i.team)
+      && COMPLETED_STATES.includes(i.state) && dentroDoPeriodo(i.closedDate, b) && !!i.createdDate;
+  });
+  const fora = contados.filter(i => new Date(i.closedDate as string).getTime() - new Date(i.createdDate as string).getTime()
+    > (nivel(i).prazoDias as number) * DIA_MS);
+  return { pct: pct(contados.length - fora.length, contados.length), contados, fora };
+}
+
+export interface LinhaGestao {
+  grupo: string;                 // bloco da planilha (Escalações, SLA, Vigilante...)
+  rotulo: string;
+  unidade: string;
+  valores: (number | null)[];    // um por período
+  media: number | null;          // média dos meses completos com valor
+  variacao: number | null;       // último mês completo ÷ o anterior − 1
+  meta?: MetaKey;
+  campo?: string;                // linha de lançamento manual: chave do campo em Lancamentos
+  listas?: WorkItem[][];         // itens por trás do número, por período (no SLA, os fora do prazo)
+  base?: number[];               // SLA: quantas Issues entraram na conta, por período
+}
+export interface IndicadoresGestao {
+  linhas: LinhaGestao[];
+  anterior: number | null;       // índices dos dois últimos meses completos, comparados na Var.
+  atual: number | null;
+  emAndamento: boolean[];
+}
+
+// Uma linha por indicador, na ordem da planilha. Var. e Média deixam de fora o mês em andamento (a planilha o marca
+// com *): um mês pela metade pareceria queda no throughput e nos bugs.
+export function indicadoresGestao(items: WorkItem[], buckets: PeriodBucket[], lancamentos: Lancamentos, mapa: MapaSla,
+  agora = new Date()): IndicadoresGestao {
+  const emAndamento = buckets.map(b => b.end.getTime() > agora.getTime());
+  const completos = buckets.map((_, i) => i).filter(i => !emAndamento[i]);
+  const atual = completos.length ? completos[completos.length - 1] : null;
+  const anterior = completos.length > 1 ? completos[completos.length - 2] : null;
+  const linha = (grupo: string, rotulo: string, unidade: string, valores: (number | null)[], extra: Partial<LinhaGestao> = {}): LinhaGestao => {
+    const nums = completos.map(i => valores[i]).filter((v): v is number => v !== null);
+    const a = anterior === null ? null : valores[anterior];
+    const b = atual === null ? null : valores[atual];
+    return {
+      grupo, rotulo, unidade, valores,
+      media: nums.length ? Math.round((nums.reduce((s, v) => s + v, 0) / nums.length) * 100) / 100 : null,
+      variacao: a === null || b === null || a === 0 ? null : Math.round((b / a - 1) * 1000) / 1000,
+      ...extra,
+    };
+  };
+  // Valor lançado: só número conta (a configuração vem da API; texto ou vazio vira "sem valor")
+  const manual = (grupo: string, [campo, rotulo, meta]: [string, string, MetaKey?]) => linha(grupo, rotulo, '',
+    buckets.map(b => { const v = lancamentos[chaveMes(b)]?.[campo]; return typeof v === 'number' ? v : null; }), { campo, meta });
+  const sla = (rotulo: string, meta: MetaKey, grupo?: GrupoSla) => {
+    const r = buckets.map(b => slaDoPeriodo(items, b, mapa, grupo));
+    return linha('SLA', rotulo, '%', r.map(x => x.pct), { meta, listas: r.map(x => x.fora), base: r.map(x => x.contados.length) });
+  };
+  const bugs = buckets.map(b => issuesDoDepartamento(items, b).filter(bugDeCliente));
+  const concluidosDepto = items.filter(noThroughputGeral); // uma passada só: a regra normaliza o nome do time
+  const throughput = buckets.map(b => concluidosDepto.filter(i => dentroDoPeriodo(i.closedDate, b)));
+  return {
+    anterior, atual, emAndamento,
+    linhas: [
+      ...CAMPOS_ESCALACOES.map(c => manual('Escalações funcionais', c)),
+      sla('Geral', 'slaGeral'), sla('Grandes Contas', 'slaGrandesContas', 'grandesContas'), sla('Constance', 'slaConstance', 'constance'),
+      linha('Bugs', 'Bugs — critério da gestão', '', bugs.map(l => l.length), { meta: 'departamentoGestao', listas: bugs }),
+      linha('Throughput', 'Throughput geral', '', throughput.map(l => l.length), { listas: throughput }),
+      ...CAMPOS_VIGILANTE.map(c => manual('Vigilante', c)),
+    ],
+  };
 }

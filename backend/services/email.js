@@ -321,7 +321,8 @@ function weeklyTeamReportEmail({ closedWeekLabel, currentWeekLabel, ranking, tea
   };
 }
 
-// times: [{ nome, metricas: [{ label, anterior, atual, unidade, cor: 'verde'|'vermelho'|'cinza', metaTexto }] }]
+// times: [{ nome, colunas?, metricas: [{ label, anterior, atual, unidade, cor: 'verde'|'vermelho'|'cinza', metaTexto }] }]
+// colunas: títulos das 2 colunas de valor do bloco (padrão: Período anterior / Período atual; o bloco mensal põe os meses)
 // Cor/meta já calculadas em painelPorTimeDigest.js (via faixaDoTime/dentroDaFaixa de services/painelMensal.js)
 // — este template só formata, não decide nada de domínio (mesmo papel dos outros templates do arquivo).
 function painelPorTimeDigestEmail({ periodoAnteriorLabel, periodoAtualLabel, times, insight }) {
@@ -349,8 +350,8 @@ function painelPorTimeDigestEmail({ periodoAnteriorLabel, periodoAtualLabel, tim
           <thead>
             <tr style="background:#f3f4f6;">
               <th style="padding:6px 10px; text-align:left;">Métrica</th>
-              <th style="padding:6px 10px; text-align:right;">Período anterior</th>
-              <th style="padding:6px 10px; text-align:right;">Período atual</th>
+              <th style="padding:6px 10px; text-align:right;">${t.colunas?.[0] ?? 'Período anterior'}</th>
+              <th style="padding:6px 10px; text-align:right;">${t.colunas?.[1] ?? 'Período atual'}</th>
               <th style="padding:6px 10px; text-align:right;">Meta</th>
             </tr>
           </thead>

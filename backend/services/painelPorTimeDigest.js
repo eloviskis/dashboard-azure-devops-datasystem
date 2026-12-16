@@ -5,6 +5,7 @@
 // direto) pra não duplicar a conta de Fluxo de Eficiência/Cycle Time/etc.
 const {
   TIMES_PADRAO_PAINEL, METAS_PADRAO, metricasDoTime, buildPainelMensal, faixaDoTime, textoFaixa, dentroDaFaixa, temMeta,
+  indicadoresGestao,
 } = require('./painelMensal');
 const { generatePainelPorTimeInsight } = require('./ai');
 const emailService = require('./email');
@@ -110,13 +111,53 @@ async function buscarItensDoPainel(sql, times) {
 // Metas editadas no painel (admin) por cima das padrão — mesma mescla da tela (PainelMensalDashboard.tsx),
 // pra cor do e-mail bater com a da tela. Sem configuração salva (ou ilegível), valem as padrão.
 const META_KEY = 'metas_painel_mensal';
-async function carregarMetas(sql) {
-  const rows = await sql`SELECT value FROM app_settings WHERE key = ${META_KEY}`;
-  let salvas = null;
-  try { salvas = rows[0]?.value ? JSON.parse(rows[0].value) : null; } catch (err) {
-    console.error(`❌ ${META_KEY} ilegível, usando as metas padrão:`, err.message);
+// Configurações dos Indicadores da Gestão, gravadas na tela (admin): lançamentos manuais e prazos de SLA por nível
+const LANC_KEY = 'indicadores_gestao_lancamentos';
+const SLA_KEY = 'sla_faixas_cliente';
+async function lerConfig(sql, key) {
+  const rows = await sql`SELECT value FROM app_settings WHERE key = ${key}`;
+  try { return rows[0]?.value ? JSON.parse(rows[0].value) : null; } catch (err) {
+    console.error(`❌ ${key} ilegível, usando o padrão:`, err.message);
+    return null;
   }
-  return { ...METAS_PADRAO, ...salvas };
+}
+async function carregarMetas(sql) {
+  return { ...METAS_PADRAO, ...(await lerConfig(sql, META_KEY)) };
+}
+
+// Os dois últimos meses completos, no horário de Brasília (UTC−3, sem horário de verão desde 2019), como na tela.
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const BRT_MS = 3 * 60 * 60 * 1000;
+function mesesCompletos(now = new Date()) {
+  const hoje = new Date(now.getTime() - BRT_MS); // relógio de Brasília, lido com getUTC*
+  return [2, 1].map(k => {
+    const ini = new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth() - k, 1));
+    return {
+      label: `${MESES[ini.getUTCMonth()]}/${String(ini.getUTCFullYear()).slice(2)}`,
+      start: new Date(ini.getTime() + BRT_MS),
+      end: new Date(Date.UTC(ini.getUTCFullYear(), ini.getUTCMonth() + 1, 1) + BRT_MS - 1),
+    };
+  });
+}
+
+// Bloco "Indicadores da Gestão (mensal)": os dois últimos meses completos. A meta é mensal, então pinta verde/vermelho
+// (ao contrário do bloco do departamento). Só as linhas com algum valor: SLA sem prazos e Vigilante sem lançamento
+// ficam de fora.
+function montarBlocoGestao(itens, lancamentos, mapaSla, metas = METAS_PADRAO, now = new Date()) {
+  const meses = mesesCompletos(now);
+  const { linhas } = indicadoresGestao(itens, meses, lancamentos ?? {}, mapaSla ?? {}, now);
+  const doGrupo = (g) => linhas.filter(l => l.grupo === g).length;
+  const metricas = linhas.filter(l => l.valores.some(v => v !== null)).map(l => {
+    const meta = l.meta ? metas[l.meta] : null;
+    const comMeta = !!meta && temMeta(meta);
+    return {
+      label: doGrupo(l.grupo) > 1 ? `${l.grupo} — ${l.rotulo}` : l.rotulo,
+      unidade: l.unidade, anterior: l.valores[0], atual: l.valores[1],
+      cor: comMeta ? corDaCelula(dentroDaFaixa(l.valores[1], meta)) : 'cinza',
+      metaTexto: comMeta ? textoFaixa(meta, l.unidade) : 'sem meta',
+    };
+  });
+  return metricas.length ? { nome: 'Indicadores da Gestão (mensal)', colunas: meses.map(m => m.label), metricas } : null;
 }
 
 // Números atual vs anterior por time, só as métricas do perfil de cada um, com meta e se está dentro dela.
@@ -176,6 +217,7 @@ async function runPainelPorTimeDigest(sql, overrideRecipients) {
   const painel = buildPainelMensal(itens, buckets, TIMES_PADRAO_PAINEL);
   if (!painel.times.length) return; // sem dados no período — não grava log, gate tenta de novo amanhã
   const metas = await carregarMetas(sql);
+  const gestao = montarBlocoGestao(itens, await lerConfig(sql, LANC_KEY), await lerConfig(sql, SLA_KEY), metas);
 
   const insight = await generatePainelPorTimeInsight(montarContextoIA(painel, buckets, metas))
     .catch(err => { console.error('❌ generatePainelPorTimeInsight error:', err.message); return null; });
@@ -195,7 +237,7 @@ async function runPainelPorTimeDigest(sql, overrideRecipients) {
           metaTexto: temMeta(meta) ? `${textoFaixa(meta, '')} por mês` : 'sem meta',
         };
       }),
-    }, ...montarDadosEmail(painel, metas)],
+    }, ...(gestao ? [gestao] : []), ...montarDadosEmail(painel, metas)],
     insight,
   });
 
@@ -218,6 +260,8 @@ module.exports = {
   deveEnviar,
   buildBuckets,
   carregarMetas,
+  mesesCompletos,
+  montarBlocoGestao,
   montarDadosEmail,
   runPainelPorTimeDigest,
   runPainelPorTimeDigestIfDue,

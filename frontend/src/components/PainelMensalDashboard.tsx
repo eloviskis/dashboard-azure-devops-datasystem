@@ -5,13 +5,14 @@ import { WorkItem } from '../types';
 import { CHART_COLORS } from '../constants';
 import ChartInfoLamp from './ChartInfoLamp';
 import { EmptyState } from './ChartStates.tsx';
+import IndicadoresGestao from './IndicadoresGestao.tsx';
 import { useAuth } from '../contexts/AuthContext';
 import { baixarXlsx, montarPainelXlsx } from '../utils/painelXlsx.ts';
 import { getPeriodBuckets, type PeriodBucket, type PeriodGroupMode } from '../utils/periodGrouping.ts';
 import {
-  acompanha, bugDeCliente, bugsPorDesenvolvedor, buildPainelMensal, dentroDaFaixa, faixaDoTime, issuesDoDepartamento, itensDaMetrica, itensDoTime,
+  acompanha, bugDeCliente, bugsPorDesenvolvedor, buildPainelMensal, dentroDaFaixa, faixaDoTime, indicadoresGestao, issuesDoDepartamento, itensDaMetrica, itensDoTime,
   METAS_PADRAO, normalizarTime, TIMES_PADRAO_PAINEL, textoFaixa,
-  temMeta, type Faixa, type MetaKey, type MetaMetrica, type MetasPainel, type MetricKey,
+  temMeta, type Faixa, type Lancamentos, type MapaSla, type MetaKey, type MetaMetrica, type MetasPainel, type MetricKey,
 } from '../utils/painelMensal.ts';
 
 interface Props { data: WorkItem[]; }
@@ -68,8 +69,12 @@ const META_KEY = 'metas_painel_mensal';
 const DEVS_KEY = 'painel_devs_escolhidos';
 const DEVS_TIME_KEY = 'painel_devs_time'; // filtro de time da tabela de bugs por desenvolvedor
 const DEPTO_KEY = 'painel_depto_fora'; // times do departamento desmarcados no Índice do Departamento
+// Indicadores da Gestão: lançamentos manuais e prazos de SLA por nível (configuração compartilhada, só admin grava)
+const LANC_KEY = 'indicadores_gestao_lancamentos';
+const SLA_KEY = 'sla_faixas_cliente';
 const METRICAS: MetricKey[] = ['fluxo', 'cycle', 'bugs', 'bugsVersao', 'retrabalho', 'qtdP0', 'slaP0'];
 const METAS_DEPTO: MetaKey[] = ['departamento', 'departamentoGestao', 'departamentoFluxo', 'departamentoCycle'];
+const METAS_GESTAO: MetaKey[] = ['escGcFranquia', 'escTop3', 'escConstance', 'slaGeral', 'slaGrandesContas', 'slaConstance'];
 // Meta das linhas de média (Fluxo e Cycle Time têm meta própria do departamento; as outras usam a geral)
 const META_MEDIA: Partial<Record<MetricKey, MetaKey>> = { fluxo: 'departamentoFluxo', cycle: 'departamentoCycle' };
 const MODOS: { value: PeriodGroupMode; label: string }[] = [
@@ -125,43 +130,57 @@ const PainelMensalDashboard: React.FC<Props> = ({ data: itens }) => {
   const [editando, setEditando] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
+  const [lancamentos, setLancamentos] = useState<Lancamentos>({});
+  const [mapaSla, setMapaSla] = useState<MapaSla>({});
 
-  // Metas compartilhadas: o servidor guarda a configuração; sem ela, valem as padrão da planilha.
+  // Configurações compartilhadas: o servidor guarda; sem elas, valem as metas padrão da planilha e nada lançado.
   useEffect(() => {
     if (!token) return;
-    fetch(`${API_URL}/api/settings/${META_KEY}`, { headers: { Authorization: `Bearer ${token}` } })
+    const ler = (key: string) => fetch(`${API_URL}/api/settings/${key}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => (r.ok ? r.json() : null))
-      .then(d => {
-        if (d?.value) {
-          const merged = { ...METAS_PADRAO, ...d.value } as MetasPainel;
-          setMetas(merged);
-          setRascunho(merged);
-        }
-      })
-      .catch(() => { /* sem conexão: usa as metas padrão */ });
+      .then(d => d?.value ?? null)
+      .catch(() => null); // sem conexão: fica o padrão
+    ler(META_KEY).then(v => {
+      if (!v) return;
+      const merged = { ...METAS_PADRAO, ...v } as MetasPainel;
+      setMetas(merged);
+      setRascunho(merged);
+    });
+    ler(LANC_KEY).then(v => { if (v) setLancamentos(v); });
+    ler(SLA_KEY).then(v => { if (v) setMapaSla(v); });
   }, [token, API_URL]);
+
+  // Grava uma configuração compartilhada (o servidor só aceita admin). Devolve a mensagem de erro, ou null se gravou.
+  const salvarConfig = async (key: string, value: unknown): Promise<string | null> => {
+    try {
+      const res = await fetch(`${API_URL}/api/settings/${key}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ value }),
+      });
+      if (res.ok) return null;
+      const d = await res.json().catch(() => ({}));
+      return d.error || 'Erro ao salvar';
+    } catch {
+      return 'Erro de conexão ao salvar';
+    }
+  };
 
   const salvarMetas = async () => {
     setSalvando(true);
     setErro('');
-    try {
-      const res = await fetch(`${API_URL}/api/settings/${META_KEY}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ value: rascunho }),
-      });
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        setErro(d.error || 'Erro ao salvar metas');
-        return;
-      }
-      setMetas(rascunho);
-      setEditando(false);
-    } catch {
-      setErro('Erro de conexão ao salvar metas');
-    } finally {
-      setSalvando(false);
-    }
+    const e = await salvarConfig(META_KEY, rascunho);
+    setSalvando(false);
+    if (e) { setErro(e); return; }
+    setMetas(rascunho);
+    setEditando(false);
+  };
+
+  const salvarGestao = async (qual: 'lancamentos' | 'mapaSla', valor: Lancamentos | MapaSla) => {
+    const e = await salvarConfig(qual === 'lancamentos' ? LANC_KEY : SLA_KEY, valor);
+    if (!e && qual === 'lancamentos') setLancamentos(valor as Lancamentos);
+    if (!e && qual === 'mapaSla') setMapaSla(valor as MapaSla);
+    return e;
   };
 
   const ajustarLimite = (key: MetaKey, lado: 'min' | 'max', valor: string, team?: string) => {
@@ -205,6 +224,17 @@ const PainelMensalDashboard: React.FC<Props> = ({ data: itens }) => {
     () => buildPainelMensal(itens, periodos, [...timesEscolhidos]),
     [itens, periodos, timesEscolhidos]
   );
+
+  // Indicadores da Gestão: só no modo mensal (a planilha é mensal), na janela de datas da tela
+  const gestao = useMemo(
+    () => (modo === 'monthly' ? indicadoresGestao(itens, periodos, lancamentos, mapaSla) : null),
+    [modo, itens, periodos, lancamentos, mapaSla]
+  );
+  // Níveis de SLA (Tipo Cliente) das Issues, mais os já salvos no mapa: o editor de prazos lista todos
+  const niveisSla = useMemo(() => [...new Set([
+    ...itens.filter(i => i.type === 'Issue' && i.tipoCliente?.trim()).map(i => (i.tipoCliente as string).trim()),
+    ...Object.keys(mapaSla),
+  ])].sort((a, b) => a.localeCompare(b, 'pt-BR')), [itens, mapaSla]);
 
   // Clique numa barra do gráfico: mesma lista de itens que gerou o número daquela métrica/time/período.
   const [modal, setModal] = useState<ModalInfo | null>(null);
@@ -534,7 +564,7 @@ const PainelMensalDashboard: React.FC<Props> = ({ data: itens }) => {
 
   // Exporta no layout da aba "Validado" da planilha de gestão (uma aba, blocos por time, médias como fórmulas).
   const exportarXlsx = async () => {
-    const wb = await montarPainelXlsx(painel, metas, timesDepto);
+    const wb = await montarPainelXlsx(painel, metas, timesDepto, gestao ?? undefined);
     const rotulo = MODOS.find(m => m.value === modo)?.label ?? '';
     await baixarXlsx(wb, `Painel_${rotulo}_${inicio}_a_${fim}.xlsx`);
   };
@@ -574,6 +604,11 @@ const PainelMensalDashboard: React.FC<Props> = ({ data: itens }) => {
         <legend className="px-2 text-sm font-semibold text-ds-green">Metas do Departamento de Engenharia</legend>
         <p className="text-xs text-ds-text">As duas primeiras valem para as linhas de total do Índice do Departamento, no período da tela (mensal, quinzenal ou semanal). As de média pintam as linhas de média das tabelas de Fluxo e Cycle Time.</p>
         {METAS_DEPTO.map(linhaMeta)}
+      </fieldset>
+      <fieldset className="space-y-3 rounded-lg border border-ds-border p-3">
+        <legend className="px-2 text-sm font-semibold text-ds-light-text">Metas dos Indicadores da Gestão</legend>
+        <p className="text-xs text-ds-text">Mensais, como na coluna META da planilha. Escalações: menor é melhor. SLA: maior é melhor.</p>
+        {METAS_GESTAO.map(linhaMeta)}
       </fieldset>
       {erro && <p className="text-xs text-red-400">{erro}</p>}
       <div className="flex gap-2">
@@ -648,6 +683,11 @@ const PainelMensalDashboard: React.FC<Props> = ({ data: itens }) => {
       <RetroPainelStrip teams={[...timesEscolhidos]} />
 
       {!intervaloInvalido && secaoDepto}
+
+      {!intervaloInvalido && gestao && (
+        <IndicadoresGestao dados={gestao} periodos={periodos} metas={metas} lancamentos={lancamentos} mapaSla={mapaSla}
+          niveis={niveisSla} salvar={isAdmin ? salvarGestao : undefined} abrirLista={(titulo, lista) => setModal({ titulo, itens: lista })} />
+      )}
 
       {intervaloInvalido ? (
         <EmptyState message="Escolha um intervalo válido (a data inicial não pode ser depois da final)." />

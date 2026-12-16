@@ -1,7 +1,7 @@
 // Check do Painel por Time. Sem framework — `node painelMensal.check.mjs`
 // (Node 24 executa .ts por type-stripping, igual os outros checks).
 import assert from 'node:assert/strict';
-import { bugsPorDesenvolvedor, buildPainelMensal, dentroDaFaixa, faixaDoTime, issuesDoDepartamento, itensDaMetrica, itensDoTime, METAS_PADRAO, metricasDoTime, temMeta } from './painelMensal.ts';
+import { bugsPorDesenvolvedor, buildPainelMensal, dentroDaFaixa, faixaDoTime, indicadoresGestao, issuesDoDepartamento, itensDaMetrica, itensDoTime, METAS_PADRAO, metricasDoTime, slaDoPeriodo, temMeta } from './painelMensal.ts';
 import { getPeriodBuckets } from './periodGrouping.ts';
 
 const MAR = (dia) => `2026-03-${String(dia).padStart(2, '0')}T12:00:00Z`;
@@ -238,4 +238,55 @@ assert.equal(pc.porTime.bugs.Tatico[MAR_IDX], 1, 'Bugs Produção do Tático seg
 assert.equal(itensDaMetrica(itensDoTime(criterio, 'Tatico'), meses[MAR_IDX], 'bugs').length, 1, 'e a lista do modal também');
 assert.equal(pc.porTime.bugs.Franquia[MAR_IDX], 2, 'Franquia: a de cliente + a "Correcao"');
 
-console.log('✅ painelMensal: fluxo, cycle (P85), bugs (critério da gestão), retrabalho, P0, semanal, consolidado, faixas, perfil por time, itensDaMetrica e departamento OK');
+
+// Indicadores da Gestão: SLA pelo mapa de prazos por nível, lançamentos manuais, bugs, throughput, Var. e Média.
+const mapa = {
+  '1 - SLA ONE': { grupo: 'grandesContas', prazoDias: 2 },
+  '6 - SLA ONE - CTC': { grupo: 'constance', prazoDias: 0.5 }, // 12 h
+  '5 - SLA LIGHT': { grupo: null, prazoDias: 10 },
+  '6 - SLA INTERNO DS': { grupo: null, prazoDias: null },      // nível sem prazo: fora da conta
+};
+const issueCli = (team, tipoCliente, criado, fechado, extra = {}) =>
+  item(team, { type: 'Issue', customType: 'Correção', tipoCliente, createdDate: criado, closedDate: fechado, ...extra });
+const slaItens = [
+  issueCli('Sustentacao', '1 - SLA ONE', MAR(1), MAR(3)),                    // 2 dias: no prazo
+  issueCli('Sustentacao', '1 - SLA ONE', MAR(1), '2026-03-03T12:00:01Z'),    // 2 dias e 1 s: fora
+  issueCli('Franquia', '6 - SLA ONE - CTC', MAR(5), '2026-03-05T23:59:00Z'), // 11 h 59: no prazo
+  issueCli('Franquia', ' 6 - SLA ONE - CTC ', MAR(5), MAR(6)),               // 24 h: fora (espaço em volta do nível não importa)
+  issueCli('Tatico', '5 - SLA LIGHT', FEV(20), MAR(2)),                      // 10 dias: no prazo; aberta em fevereiro
+  issueCli('Tatico', '6 - SLA INTERNO DS', MAR(1), MAR(20)),                 // nível sem prazo
+  issueCli('Tatico', '2 - SLA ELITE', MAR(1), MAR(20)),                      // nível fora do mapa
+  issueCli('Estrategico', '1 - SLA ONE', MAR(1), MAR(20)),                   // fora do departamento
+  issueCli('Sustentacao', '1 - SLA ONE', MAR(1), null, { state: 'Active' }), // aberta
+  issueCli('Sustentacao', '1 - SLA ONE', MAR(1), MAR(2), { state: 'Removed' }),
+  item('Sustentacao', { tipoCliente: '1 - SLA ONE', createdDate: MAR(1), closedDate: MAR(20) }), // User Story: não é Issue
+];
+const sla = slaDoPeriodo(slaItens, meses[MAR_IDX], mapa);
+assert.equal(sla.contados.length, 5, 'SLA Geral: as 5 Issues do departamento concluídas em março com prazo no nível');
+assert.deepEqual([sla.fora.length, sla.pct], [2, 60], '2 dias e 1 s no ONE e 24 h no CTC estouram o prazo');
+assert.equal(slaDoPeriodo(slaItens, meses[MAR_IDX], mapa, 'grandesContas').pct, 50, 'Grandes Contas: só os ONE');
+assert.equal(slaDoPeriodo(slaItens, meses[MAR_IDX], mapa, 'constance').pct, 50, 'Constance: só os CTC');
+assert.equal(slaDoPeriodo(slaItens, meses[MAR_IDX], {}).pct, null, 'sem prazos -> sem SLA (nem verde nem vermelho)');
+
+// Jan a abr, "agora" em 15/04: abril, em andamento, fica fora da Var. (mar x fev) e da Média.
+const lanc = {
+  '2026-02': { escGcFranquia: 1.5, escTop3: 9, vigVencidos: 4 },
+  '2026-03': { escGcFranquia: 3, escTop3: 6, vigVencidos: '7' }, // texto não conta como valor
+  '2026-04': { escGcFranquia: 99 },
+};
+const ig = indicadoresGestao(slaItens, meses.slice(0, 4), lanc, mapa, new Date(2026, 3, 15));
+const linhaDe = (rotulo) => ig.linhas.find(l => l.rotulo === rotulo);
+assert.deepEqual([ig.anterior, ig.atual, ig.emAndamento], [1, 2, [false, false, false, true]]);
+assert.deepEqual(linhaDe('Grandes Contas + Franquia').valores, [null, 1.5, 3, 99], 'valor lançado no mês certo');
+assert.deepEqual([linhaDe('Grandes Contas + Franquia').media, linhaDe('Grandes Contas + Franquia').variacao], [2.25, 1],
+  'abril (99) fica fora da Média e da Var.');
+assert.equal(linhaDe('Grandes Contas (TOP3)').variacao, -0.333);
+assert.deepEqual(linhaDe('Vencidos').valores, [null, 4, null, null], 'texto vira sem valor');
+assert.equal(linhaDe('Vencidos').variacao, null, 'sem valor em março: sem Var.');
+assert.deepEqual(linhaDe('Geral').valores, [null, null, 60, null]);
+assert.deepEqual(linhaDe('Bugs — critério da gestão').valores, [0, 1, 6, 0],
+  'Correção de cliente do departamento, pela abertura (INTERNO, Removed e Estratégico fora)');
+assert.deepEqual(linhaDe('Throughput geral').valores, [0, 0, 8, 0], 'Issue e User Story concluídas no departamento');
+assert.equal(ig.linhas.length, 3 + 3 + 1 + 1 + 9, 'Escalações, SLA, Bugs, Throughput e os 9 campos do Vigilante');
+
+console.log('✅ painelMensal: fluxo, cycle (P85), bugs (critério da gestão), retrabalho, P0, semanal, consolidado, faixas, perfil por time, itensDaMetrica, departamento e Indicadores da Gestão OK');
