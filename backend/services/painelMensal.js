@@ -42,7 +42,8 @@ const METAS_PADRAO = {
   escConstance: { label: 'Escalações — Constance', unidade: '', min: null, max: 19 },
   slaGeral: { label: 'SLA — Geral', unidade: '%', min: 80, max: null },
   slaGrandesContas: { label: 'SLA — Grandes Contas', unidade: '%', min: 80, max: null },
-  slaConstance: { label: 'SLA — Constance', unidade: '%', min: 80, max: null },
+  slaFranquias: { label: 'SLA — Franquias', unidade: '%', min: 80, max: null },
+  slaSmb: { label: 'SLA — SMB', unidade: '%', min: 80, max: null },
 };
 
 // Tem limite em algum lado? Sem meta não pinta verde nem vermelho (dentroDaFaixa devolveria true).
@@ -299,8 +300,9 @@ function dentroDaFaixa(valor, faixa) {
 
 // ===== Indicadores da Gestão: aba "Indicadores 2026" da planilha Indicadores_2026.xlsx =====
 // Escalações e Vigilante vêm do helpdesk e entram por lançamento manual mensal (decisão de 2026-12-14). SLA por grupo
-// e throughput geral saem do Azure. BUGS é o critério da gestão (bugDeCliente).
-// Mapa de SLA: { [Tipo Cliente]: { grupo: 'grandesContas'|'constance'|null, prazoDias: number|null } }.
+// e throughput geral saem do Azure. BUGS é o critério da gestão (bugDeCliente). Grupos de SLA da gestão (2026-12-16):
+// Grandes Contas = ONE, ELITE e PRIME; Franquias = ONE-CTC e FRANQUIAS-ONE; SMB = SELECT e LIGHT; REPRESENTANTES fora.
+// Mapa de SLA: { [Tipo Cliente]: { grupo: 'grandesContas'|'franquias'|'smb'|null, prazoDias: number|null } }.
 // Lançamentos: { 'AAAA-MM': { [campo]: valor } }.
 const CAMPOS_ESCALACOES = [
   ['escGcFranquia', 'Grandes Contas + Franquia', 'escGcFranquia'],
@@ -319,8 +321,10 @@ const chaveMes = (b) => `${b.start.getFullYear()}-${String(b.start.getMonth() + 
 // SLA de um período: Issues do departamento concluídas no período, de nível com prazo no mapa. No prazo = da abertura
 // à primeira conclusão em até prazoDias dias corridos (aceita fração: 0,5 = 12 h). Sem grupo = Geral (todos os níveis
 // com prazo). fora = as que estouraram o prazo (lista do modal).
-// ponytail: regra inicial (abertura → conclusão, dias corridos, times do departamento) até a gestão passar os prazos;
-// com eles, um script compara jan–out/26 com a planilha (ativação, dias úteis, todos os times) e fica a que bater.
+// ponytail: regra inicial (abertura → conclusão, dias corridos, times do departamento) até a gestão passar os prazos.
+// Em 2026-12-16, com os grupos e sem os prazos, nenhuma variante (ativação, dias úteis, última conclusão, mês de
+// abertura, só Correção, todos os times) com um prazo por grupo reproduziu jan–set/26 da planilha (erro de 9 a 12
+// pontos): o SLA da planilha deve sair do helpdesk. Com os prazos por nível, comparar de novo.
 function slaDoPeriodo(items, b, mapa, grupo) {
   const nivel = (i) => mapa[(i.tipoCliente ?? '').trim()];
   const contados = items.filter(i => {
@@ -365,7 +369,8 @@ function indicadoresGestao(items, buckets, lancamentos, mapa, agora = new Date()
     anterior, atual, emAndamento,
     linhas: [
       ...CAMPOS_ESCALACOES.map(c => manual('Escalações funcionais', c)),
-      sla('Geral', 'slaGeral'), sla('Grandes Contas', 'slaGrandesContas', 'grandesContas'), sla('Constance', 'slaConstance', 'constance'),
+      sla('Geral', 'slaGeral'), sla('Grandes Contas', 'slaGrandesContas', 'grandesContas'),
+      sla('Franquias', 'slaFranquias', 'franquias'), sla('SMB', 'slaSmb', 'smb'),
       linha('Bugs', 'Bugs — critério da gestão', '', bugs.map(l => l.length), { meta: 'departamentoGestao', listas: bugs }),
       linha('Throughput', 'Throughput geral', '', throughput.map(l => l.length), { listas: throughput }),
       ...CAMPOS_VIGILANTE.map(c => manual('Vigilante', c)),

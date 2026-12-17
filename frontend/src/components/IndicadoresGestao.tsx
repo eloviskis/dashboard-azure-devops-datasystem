@@ -10,10 +10,11 @@ import {
   type Faixa, type GrupoSla, type IndicadoresGestao as Dados, type Lancamentos, type MapaSla, type MetasPainel,
 } from '../utils/painelMensal.ts';
 
-const INFO = 'Mesmo layout da aba "Indicadores 2026" da planilha da gestão. Escalações e Vigilante vêm do helpdesk e são lançados à mão, por mês (admin). SLA = % das Issues dos times do departamento concluídas no mês dentro do prazo do seu nível (Tipo Cliente), da abertura à primeira conclusão, em dias corridos; nível sem prazo fica fora da conta. Grandes Contas e Constance = os níveis marcados com esses grupos. Bugs = critério da gestão (Correção vinda de cliente, pela data de abertura). Throughput geral = Issue, User Story e Eventuality concluídas no mês pelos times do departamento. Var. compara os dois últimos meses completos e a Média usa só meses completos: o mês em andamento (*) fica fora das duas. Clique num número do Azure para ver os itens; no SLA, a lista traz as Issues fora do prazo.';
+const INFO = 'Mesmo layout da aba "Indicadores 2026" da planilha da gestão. Escalações e Vigilante vêm do helpdesk e são lançados à mão, por mês (admin). SLA = % das Issues dos times do departamento concluídas no mês dentro do prazo do seu nível (Tipo Cliente), da abertura à primeira conclusão, em dias corridos; nível sem prazo fica fora da conta. Grandes Contas, Franquias e SMB = os níveis marcados com cada grupo em Prazos de SLA. Bugs = critério da gestão (Correção vinda de cliente, pela data de abertura). Throughput geral = Issue, User Story e Eventuality concluídas no mês pelos times do departamento. Var. compara os dois últimos meses completos e a Média usa só meses completos: o mês em andamento (*) fica fora das duas. Clique num número do Azure para ver os itens; no SLA, a lista traz as Issues fora do prazo.';
 
 const GRUPOS: { value: GrupoSla | ''; label: string }[] = [
-  { value: '', label: 'Só no Geral' }, { value: 'grandesContas', label: 'Grandes Contas' }, { value: 'constance', label: 'Constance' },
+  { value: '', label: 'Só no Geral' }, { value: 'grandesContas', label: 'Grandes Contas' }, { value: 'franquias', label: 'Franquias' },
+  { value: 'smb', label: 'SMB' },
 ];
 
 // Até 2 casas: valor lançado pode vir de fórmula da planilha (ex.: 1,7450980…)

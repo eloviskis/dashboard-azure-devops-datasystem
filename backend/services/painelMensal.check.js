@@ -193,8 +193,8 @@ assert.equal(pc.porTime.bugs.Franquia[MAR_IDX], 2, 'Franquia: a de cliente + a "
 // Indicadores da Gestão: SLA pelo mapa de prazos por nível, lançamentos manuais, bugs, throughput, Var. e Média.
 const mapa = {
   '1 - SLA ONE': { grupo: 'grandesContas', prazoDias: 2 },
-  '6 - SLA ONE - CTC': { grupo: 'constance', prazoDias: 0.5 }, // 12 h
-  '5 - SLA LIGHT': { grupo: null, prazoDias: 10 },
+  '6 - SLA ONE - CTC': { grupo: 'franquias', prazoDias: 0.5 }, // 12 h
+  '5 - SLA LIGHT': { grupo: 'smb', prazoDias: 10 },
   '6 - SLA INTERNO DS': { grupo: null, prazoDias: null },      // nível sem prazo: fora da conta
 };
 const issueCli = (team, tipoCliente, criado, fechado, extra = {}) =>
@@ -216,7 +216,8 @@ const sla = slaDoPeriodo(slaItens, meses[MAR_IDX], mapa);
 assert.equal(sla.contados.length, 5, 'SLA Geral: as 5 Issues do departamento concluídas em março com prazo no nível');
 assert.deepEqual([sla.fora.length, sla.pct], [2, 60], '2 dias e 1 s no ONE e 24 h no CTC estouram o prazo');
 assert.equal(slaDoPeriodo(slaItens, meses[MAR_IDX], mapa, 'grandesContas').pct, 50, 'Grandes Contas: só os ONE');
-assert.equal(slaDoPeriodo(slaItens, meses[MAR_IDX], mapa, 'constance').pct, 50, 'Constance: só os CTC');
+assert.equal(slaDoPeriodo(slaItens, meses[MAR_IDX], mapa, 'franquias').pct, 50, 'Franquias: só os CTC');
+assert.equal(slaDoPeriodo(slaItens, meses[MAR_IDX], mapa, 'smb').pct, 100, 'SMB: só o LIGHT, dentro dos 10 dias');
 assert.equal(slaDoPeriodo(slaItens, meses[MAR_IDX], {}).pct, null, 'sem prazos -> sem SLA (nem verde nem vermelho)');
 
 // Jan a abr, "agora" em 15/04: abril, em andamento, fica fora da Var. (mar x fev) e da Média.
@@ -238,6 +239,6 @@ assert.deepEqual(linhaDe('Geral').valores, [null, null, 60, null]);
 assert.deepEqual(linhaDe('Bugs — critério da gestão').valores, [0, 1, 6, 0],
   'Correção de cliente do departamento, pela abertura (INTERNO, Removed e Estratégico fora)');
 assert.deepEqual(linhaDe('Throughput geral').valores, [0, 0, 8, 0], 'Issue e User Story concluídas no departamento');
-assert.equal(ig.linhas.length, 3 + 3 + 1 + 1 + 9, 'Escalações, SLA, Bugs, Throughput e os 9 campos do Vigilante');
+assert.equal(ig.linhas.length, 3 + 4 + 1 + 1 + 9, 'Escalações, SLA (Geral e os 3 grupos), Bugs, Throughput e os 9 campos do Vigilante');
 
 console.log('✅ painelMensal.js (port CommonJS): fluxo, cycle (P85), bugs (critério da gestão), retrabalho, P0, consolidado, faixas, perfil por time, departamento e Indicadores da Gestão OK — paridade com painelMensal.ts confirmada');

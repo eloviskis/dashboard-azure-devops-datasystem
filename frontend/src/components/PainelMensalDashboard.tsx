@@ -74,7 +74,9 @@ const LANC_KEY = 'indicadores_gestao_lancamentos';
 const SLA_KEY = 'sla_faixas_cliente';
 const METRICAS: MetricKey[] = ['fluxo', 'cycle', 'bugs', 'bugsVersao', 'retrabalho', 'qtdP0', 'slaP0'];
 const METAS_DEPTO: MetaKey[] = ['departamento', 'departamentoGestao', 'departamentoFluxo', 'departamentoCycle'];
-const METAS_GESTAO: MetaKey[] = ['escGcFranquia', 'escTop3', 'escConstance', 'slaGeral', 'slaGrandesContas', 'slaConstance'];
+const METAS_GESTAO: MetaKey[] = [
+  'escGcFranquia', 'escTop3', 'escConstance', 'slaGeral', 'slaGrandesContas', 'slaFranquias', 'slaSmb',
+];
 // Meta das linhas de média (Fluxo e Cycle Time têm meta própria do departamento; as outras usam a geral)
 const META_MEDIA: Partial<Record<MetricKey, MetaKey>> = { fluxo: 'departamentoFluxo', cycle: 'departamentoCycle' };
 const MODOS: { value: PeriodGroupMode; label: string }[] = [
