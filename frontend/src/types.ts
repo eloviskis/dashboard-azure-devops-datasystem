@@ -102,6 +102,7 @@ export interface WorkItemFilters {
   customEndDate?: string;
   excludeImpedimentos?: boolean;
   excludeBloqueios?: boolean;
+  excludeNew?: boolean; // "Ignorar backlog (New)": semBacklogNew (utils/metrics.ts) nas métricas de estoque e espera
 }
 
 // Pull Request

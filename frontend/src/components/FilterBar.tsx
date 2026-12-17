@@ -254,6 +254,17 @@ const FilterBar: React.FC<FilterBarProps> = ({
            >
              <span>🔒</span> {workItemFilters.excludeBloqueios ? 'Ignorando Bloqueios' : 'Ignorar Bloqueios'}
            </button>
+           <button
+             onClick={() => onWorkItemFiltersChange({ ...workItemFilters, excludeNew: !workItemFilters.excludeNew })}
+             title="Quando ativo, tira os itens em New (backlog) das métricas de itens abertos e desconta os dias em New do Lead Time e do tempo por status. Bugs, Painel por Time, Scrum e Gantt não mudam."
+             className={`flex items-center gap-1.5 py-1.5 px-3 rounded-md text-xs font-semibold transition-colors border ${
+               workItemFilters.excludeNew
+                 ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                 : 'bg-ds-muted/20 text-ds-text border-ds-border hover:border-sky-500/30 hover:text-sky-300'
+             }`}
+           >
+             <span>📥</span> {workItemFilters.excludeNew ? 'Ignorando backlog (New)' : 'Ignorar backlog (New)'}
+           </button>
          </div>
          <div className="flex items-center gap-4">
            <button onClick={handleExportXlsx} disabled={exportingXlsx} className="bg-ds-green/10 text-ds-green font-semibold py-2 px-4 rounded-md hover:bg-ds-green/20 transition-colors text-sm disabled:opacity-50">{exportingXlsx ? 'Exportando…' : 'Exportar XLSX'}</button>

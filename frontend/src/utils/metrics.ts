@@ -12,6 +12,24 @@ export const IN_PROGRESS_STATES = ['Active', 'Ativo', 'Em Progresso', 'Aguardand
 export const estaImpedido = (item: WorkItem) => !COMPLETED_STATES.includes(item.state)
   && (item.impedimento === true || /IMPEDIMENTO/i.test([item.tags ?? []].flat().join(';')));
 
+// Backlog = New (e a grafia "Novo"): os times põem ali tudo que ainda não começou, inclusive pedido solto de anos.
+export const ESTADOS_BACKLOG = ['New', 'Novo'];
+// "Ignorar backlog (New)": tira os itens que estão em New e desconta do Lead Time e do tempo por status os dias que os
+// outros passaram em New, para a liderança ver o cálculo sem a espera no backlog. Não mexe nos itens originais.
+// ponytail: item sem histórico de status fica com o Lead Time cheio, e a idade dos abertos segue contada da criação.
+export function semBacklogNew(items: WorkItem[]): WorkItem[] {
+  return items.filter(i => !ESTADOS_BACKLOG.includes(i.state)).map(i => {
+    const tempos = i.timeInStatusDays;
+    const diasEmNew = ESTADOS_BACKLOG.reduce((s, e) => s + (tempos?.[e] ?? 0), 0);
+    if (!tempos || !diasEmNew) return i;
+    return {
+      ...i,
+      timeInStatusDays: Object.fromEntries(Object.entries(tempos).filter(([e]) => !ESTADOS_BACKLOG.includes(e))),
+      leadTime: typeof i.leadTime === 'number' ? Math.max(0, Math.ceil(i.leadTime - diasEmNew)) : i.leadTime,
+    };
+  });
+}
+
 /**
  * Calcula o percentil de um array SORTED de números.
  * Fórmula: nearest-rank method. Ex: getPercentile(sorted, 0.85) = P85

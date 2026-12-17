@@ -80,7 +80,7 @@ import RetroDashboard from './components/retro/RetroDashboard.tsx';
 import { WorkItem, WorkItemFilters } from './types.ts';
 
 // Import Metrics
-import { calculatePerformanceMetrics, COMPLETED_STATES, IN_PROGRESS_STATES, p85 } from './utils/metrics.ts';
+import { calculatePerformanceMetrics, COMPLETED_STATES, IN_PROGRESS_STATES, p85, semBacklogNew } from './utils/metrics.ts';
 import { bugProducao } from './utils/painelMensal.ts';
 
 interface ModalData {
@@ -275,6 +275,7 @@ const App = () => {
     customEndDate: undefined,
     excludeImpedimentos: false,
     excludeBloqueios: false,
+    excludeNew: false,
   };
 
   const [workItemFilters, setWorkItemFilters] = useState<WorkItemFilters>(initialWorkItemFilters);
@@ -387,6 +388,13 @@ const App = () => {
     return true;
   }), [workItems, workItemFilters.excludeImpedimentos, workItemFilters.excludeBloqueios]);
 
+  // "Ignorar backlog (New)": só nas métricas de estoque e espera. Qualidade, criadosNoPeriodo, Painel, Scrum,
+  // Gantt e Comparação seguem com o New, porque ali ele é escopo ou demanda real.
+  const dadosBacklog = useMemo(() => workItemFilters.excludeNew ? semBacklogNew(quickFilteredWorkItems) : quickFilteredWorkItems,
+    [quickFilteredWorkItems, workItemFilters.excludeNew]);
+  const dadosBacklogTimes = useMemo(() => workItemFilters.excludeNew ? semBacklogNew(impedimentoFilteredWorkItems) : impedimentoFilteredWorkItems,
+    [impedimentoFilteredWorkItems, workItemFilters.excludeNew]);
+
   const handleGenerateInsights = async () => {
       setAiLoading(true);
       setAiError('');
@@ -438,7 +446,7 @@ const App = () => {
       }
   };
 
-  const { total, completed, inProgress, avgCycleTime, p85CycleTime, comCycleTime } = useMemo(() => calculatePerformanceMetrics(quickFilteredWorkItems), [quickFilteredWorkItems]);
+  const { total, completed, inProgress, avgCycleTime, p85CycleTime, comCycleTime } = useMemo(() => calculatePerformanceMetrics(dadosBacklog), [dadosBacklog]);
 
   // Comparison with previous period
   const previousPeriodComparison = useMemo(() => {
@@ -448,11 +456,12 @@ const App = () => {
     const prevStart = new Date(now.getTime() - periodDays * 2 * 24 * 60 * 60 * 1000);
     const prevEnd = new Date(now.getTime() - periodDays * 24 * 60 * 60 * 1000);
     
-    const prevItems = workItems.filter(item => {
+    let prevItems = workItems.filter(item => {
       const d = new Date(item.changedDate || item.createdDate);
       return d >= prevStart && d <= prevEnd;
     });
     
+    if (workItemFilters.excludeNew) prevItems = semBacklogNew(prevItems);
     const prevMetrics = calculatePerformanceMetrics(prevItems);
     const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
     const prevCompletionRate = prevMetrics.total > 0 ? Math.round((prevMetrics.completed / prevMetrics.total) * 100) : 0;
@@ -468,7 +477,7 @@ const App = () => {
       prevItems,
       prevCompletedItems,
     };
-  }, [quickFilteredWorkItems, workItems, workItemFilters.period, total, completed]);
+  }, [workItems, workItemFilters.period, workItemFilters.excludeNew, total, completed]);
   
   // string (não Tab) pra poder ser passado direto como prop estável pro Sidebar sem wrapper inline
   // a cada render (o wrapper quebraria o React.memo do Sidebar).
@@ -526,31 +535,31 @@ const App = () => {
         return (
           <>
             <SectionHeader title="Insights por Time" />
-            <TeamInsightsDashboard data={impedimentoFilteredWorkItems} />
+            <TeamInsightsDashboard data={dadosBacklogTimes} />
           </>
         );
       case 'team-evolution':
         return (
           <>
             <SectionHeader title="Evolução por Time" />
-            <TeamEvolutionDashboard data={impedimentoFilteredWorkItems} />
+            <TeamEvolutionDashboard data={impedimentoFilteredWorkItems} ignorarNew={!!workItemFilters.excludeNew} />
           </>
         );
       case 'cycle-analytics':
         return (
           <>
             <SectionHeader title="Cycle Time Analytics" />
-            <CycleTimeAnalyticsDashboard data={impedimentoFilteredWorkItems} />
+            <CycleTimeAnalyticsDashboard data={dadosBacklogTimes} />
           </>
         );
       case 'performance': {
-        const perfCompletedItems = quickFilteredWorkItems.filter(i => COMPLETED_STATES.includes(i.state));
-        const perfInProgressItems = quickFilteredWorkItems.filter(i => IN_PROGRESS_STATES.includes(i.state));
+        const perfCompletedItems = dadosBacklog.filter(i => COMPLETED_STATES.includes(i.state));
+        const perfInProgressItems = dadosBacklog.filter(i => IN_PROGRESS_STATES.includes(i.state));
         return (
           <>
             <SectionHeader title="Visão Geral de Performance" />
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 mb-6">
-              <SummaryCard title="Total de Itens" value={total} onClick={() => setModalData({ title: 'Total de Itens', items: quickFilteredWorkItems, color: '#7FD320' })} />
+              <SummaryCard title="Total de Itens" value={total} onClick={() => setModalData({ title: 'Total de Itens', items: dadosBacklog, color: '#7FD320' })} />
               <SummaryCard title="Concluídos no Período" value={completed} onClick={() => setModalData({ title: 'Concluídos no Período', items: perfCompletedItems, color: '#64FFDA' })} />
               <SummaryCard title="Em Progresso" value={inProgress} onClick={() => setModalData({ title: 'Em Progresso', items: perfInProgressItems, color: '#47C5FB' })} />
               <SummaryCard title="Cycle Time P85" value={p85CycleTime ?? '–'} unit="dias" subtitle={`média ${avgCycleTime} dias`} onClick={() => setModalData({ title: 'Itens usados no Cycle Time (concluídos que passaram pelo Doing)', items: comCycleTime, color: '#FFB86C' })} />
@@ -561,7 +570,7 @@ const App = () => {
               <div className="bg-ds-navy p-4 rounded-lg border border-ds-border mb-6">
                 <h3 className="text-ds-light-text font-bold text-sm mb-2">📊 Comparativo com Período Anterior</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-center">
-                  <div className="cursor-pointer hover:bg-ds-muted/10 rounded-lg p-1 transition-colors" onClick={() => setModalData({ title: 'Total Atual', items: quickFilteredWorkItems, color: '#7FD320' })}>
+                  <div className="cursor-pointer hover:bg-ds-muted/10 rounded-lg p-1 transition-colors" onClick={() => setModalData({ title: 'Total Atual', items: dadosBacklog, color: '#7FD320' })}>
                     <p className="text-ds-text text-xs">Total Atual</p>
                     <p className="text-lg font-bold text-ds-light-text">{total}</p>
                     <p className={`text-xs ${previousPeriodComparison.totalDiff >= 0 ? 'text-green-400' : 'text-red-400'}`}>
@@ -590,7 +599,7 @@ const App = () => {
               <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
                 <ChartInfoLamp info="Este gráfico mostra a distribuição dos status dos itens de trabalho. Ajuda a identificar gargalos e priorizar ações para melhorar o fluxo de trabalho." />
                 <h3 className="text-ds-light-text font-bold text-lg mb-4">Status Geral</h3>
-                <StatusPieChart data={quickFilteredWorkItems} />
+                <StatusPieChart data={dadosBacklog} />
               </div>
               <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
                 <ChartInfoLamp info="Este gráfico apresenta a performance dos times, mostrando entregas e itens em progresso. Auxilia na comparação entre equipes e na tomada de decisão sobre alocação de recursos." />
@@ -613,7 +622,7 @@ const App = () => {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
               <div className="h-125">
                 <ChartInfoLamp info="Mostra os itens mais antigos em progresso, ajudando a identificar trabalho estagnado que pode precisar de atenção ou repriorização." />
-                <AgingItemsCard workItems={quickFilteredWorkItems} />
+                <AgingItemsCard workItems={dadosBacklog} />
               </div>
               <div className="h-125">
                 <ChartInfoLamp info="Exibe os limites de trabalho em progresso (WIP) por coluna, time e pessoa. WIP alto pode indicar sobrecarga e multitasking excessivo." />
@@ -696,7 +705,7 @@ const App = () => {
                 <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
                   <ChartInfoLamp info="Mostra a quantidade de itens por cliente, ajudando a identificar clientes mais ativos e oportunidades de relacionamento." />
                   <h3 className="text-ds-light-text font-bold text-lg mb-4">Distribuição de Itens por Cliente</h3>
-                  <ClientItemDistributionChart data={quickFilteredWorkItems} />
+                  <ClientItemDistributionChart data={dadosBacklog} />
                 </div>
                 <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
                   <ChartInfoLamp info="P85 do cycle time por cliente: 85% dos itens concluídos do cliente levaram até esse número de dias desde o início do Doing. É a mesma regra do Painel por Time." />
@@ -719,12 +728,12 @@ const App = () => {
                 <div className="lg:col-span-2 bg-ds-navy p-4 rounded-lg border border-ds-border">
                   <ChartInfoLamp info="O diagrama de fluxo cumulativo mostra o volume de trabalho em cada etapa do processo. Ajuda a visualizar gargalos e o andamento do fluxo." />
                   <h3 className="text-ds-light-text font-bold text-lg mb-4">Diagrama de Fluxo Cumulativo (WIP)</h3>
-                  <CumulativeFlowDiagram data={quickFilteredWorkItems} period={workItemFilters.period} />
+                  <CumulativeFlowDiagram data={dadosBacklog} period={workItemFilters.period} />
                 </div>
                 <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
                   <ChartInfoLamp info="P85 do lead time (da abertura à conclusão) e do cycle time (do início do Doing à conclusão) das Issues e User Stories concluídas, por time. É a regra do Painel por Time: 85% dos itens levaram até esse número de dias." />
                   <h3 className="text-ds-light-text font-bold text-lg mb-4">Lead Time vs. Cycle Time por Time (P85, dias)</h3>
-                  <LeadVsCycleTimeChart data={quickFilteredWorkItems} />
+                  <LeadVsCycleTimeChart data={dadosBacklog} />
                 </div>
                 <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
                   <ChartInfoLamp info="Quantas semanas do período tiveram cada faixa de entregas. As semanas sem nenhuma entrega aparecem no 0: são elas que mostram a irregularidade do fluxo." />
@@ -770,7 +779,7 @@ const App = () => {
                         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
                           <ChartInfoLamp info="Mostra o tempo médio em cada status, facilitando a identificação de gargalos e etapas que precisam de atenção." />
                           <h3 className="text-ds-light-text font-bold text-lg mb-4">Tempo Médio em Cada Status (Dias)</h3>
-                          <BottleneckAnalysisChart data={quickFilteredWorkItems} />
+                          <BottleneckAnalysisChart data={dadosBacklog} />
                         </div>
                     </div>
                 </>
@@ -783,7 +792,7 @@ const App = () => {
                         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
                           <ChartInfoLamp info="Exibe as tags mais utilizadas, útil para identificar temas recorrentes e oportunidades de padronização." />
                           <h3 className="text-ds-light-text font-bold text-lg mb-4">Top 10 Tags Mais Utilizadas</h3>
-                          <TopTagsChart data={quickFilteredWorkItems} />
+                          <TopTagsChart data={dadosBacklog} />
                         </div>
                         <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
                            <ChartInfoLamp info="P85 do cycle time por tag: 85% dos itens concluídos com a tag levaram até esse número de dias desde o início do Doing. Ajuda a achar tipos de trabalho que demoram mais." />
@@ -805,7 +814,7 @@ const App = () => {
             <>
                 <SectionHeader title="Lista de Itens de Trabalho" />
                 <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
-                    <WorkItemTable data={quickFilteredWorkItems} />
+                    <WorkItemTable data={dadosBacklog} />
                 </div>
             </>
         );
@@ -840,7 +849,7 @@ const App = () => {
             <SectionHeader title="Análise de Backlog e Capacidade" />
             <div className="mb-6">
               <ChartInfoLamp info="Esta aba analisa a velocidade dos times (vazão, cycle time, lead time) e calcula quantas tarefas devem ser refinadas por tipo para manter um desenvolvimento saudável baseado no histórico do time." />
-              <BacklogAnalysisDashboard data={quickFilteredWorkItems} />
+              <BacklogAnalysisDashboard data={dadosBacklog} />
             </div>
           </>
         );
@@ -850,7 +859,7 @@ const App = () => {
             <SectionHeader title="Análise de Impedimentos" />
             <div className="mb-6">
               <ChartInfoLamp info="Esta aba analisa tarefas com o campo Impedimento ativo ou com tag [IMPEDIMENTO], mostrando há quantos dias estão paradas, time responsável e tipo de work item. Clique nas barras para ver detalhes." />
-              <ImpedimentosDashboard data={quickFilteredWorkItems} />
+              <ImpedimentosDashboard data={dadosBacklog} />
             </div>
           </>
         );
@@ -860,7 +869,7 @@ const App = () => {
             <SectionHeader title="Análise de Demanda" />
             <div className="mb-6">
               <ChartInfoLamp info="Esta aba analisa quem criou os work items no período, quantidade por pessoa e time, taxa de conclusão, qualidade da especificação (bugs gerados por item criado) e ranking de melhor desempenho." />
-              <POAnalysisDashboard data={quickFilteredWorkItems} />
+              <POAnalysisDashboard data={dadosBacklog} />
             </div>
           </>
         );
@@ -895,7 +904,7 @@ const App = () => {
         return (
           <>
             <SectionHeader title="Visão Executiva" />
-            <ExecutiveHomeDashboard data={quickFilteredWorkItems} criados={criadosNoPeriodo} />
+            <ExecutiveHomeDashboard data={dadosBacklog} criados={criadosNoPeriodo} />
           </>
         );
       case 'dora':
@@ -916,7 +925,7 @@ const App = () => {
         return (
           <>
             <SectionHeader title="Metas por Time" />
-            <MetasDashboard data={quickFilteredWorkItems} periodDays={workItemFilters.period || 180} />
+            <MetasDashboard data={dadosBacklog} periodDays={workItemFilters.period || 180} />
           </>
         );
       case 'team-comparison':
@@ -1128,6 +1137,19 @@ const App = () => {
                 >
                   <span>🔒</span> {workItemFilters.excludeBloqueios ? 'Ignorando Bloqueios' : 'Ignorar Bloqueios'}
                 </button>
+                {['cycle-analytics', 'team-evolution', 'team-insights'].includes(activeTab) && (
+                  <button
+                    onClick={() => setWorkItemFilters(f => ({ ...f, excludeNew: !f.excludeNew }))}
+                    title="Tira os itens parados em New (backlog) e desconta o tempo em New do Lead Time e do tempo por status"
+                    className={`flex items-center gap-1.5 py-1 px-2.5 rounded-md text-xs font-semibold transition-colors border ${
+                      workItemFilters.excludeNew
+                        ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                        : 'bg-ds-muted/20 text-ds-text border-ds-border hover:border-sky-500/30 hover:text-sky-300'
+                    }`}
+                  >
+                    <span>📥</span> {workItemFilters.excludeNew ? 'Ignorando backlog (New)' : 'Ignorar backlog (New)'}
+                  </button>
+                )}
                 {(workItemFilters.excludeImpedimentos || workItemFilters.excludeBloqueios) && (
                   <span className="ml-1 text-xs text-ds-text/50">
                     {quickFilteredWorkItems.length} itens no cálculo

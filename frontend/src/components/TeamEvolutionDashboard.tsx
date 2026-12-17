@@ -7,12 +7,13 @@ import {
 import { startOfWeek, subWeeks, isWithinInterval, format, getDay } from 'date-fns';
 import { ptBR } from 'date-fns/locale/pt-BR';
 import { WorkItem } from '../types';
-import { COMPLETED_STATES, IN_PROGRESS_STATES, estaImpedido, p85 } from '../utils/metrics';
+import { COMPLETED_STATES, IN_PROGRESS_STATES, estaImpedido, p85, semBacklogNew } from '../utils/metrics';
 import { exportItemsXlsx, getWorkItemColumns } from '../utils/exportXlsx';
 import ArcGauge from './ArcGauge';
 
 interface TeamEvolutionDashboardProps {
   data: WorkItem[];
+  ignorarNew?: boolean; // "Ignorar backlog (New)" da mini-barra: vale nas semanas (Lead Time, WIP, gargalo), não no arco de Features
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -155,7 +156,7 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
 
 // ── main component ───────────────────────────────────────────────────────────
 
-const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data }) => {
+const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data, ignorarNew }) => {
   const teams = useMemo(() => {
     const s = new Set<string>();
     data.forEach(item => { if (item.team) s.add(item.team); });
@@ -197,11 +198,11 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
   }, []);
 
   const teamItems = useMemo(
-    () => data.filter(item =>
+    () => (ignorarNew ? semBacklogNew(data) : data).filter(item =>
       item.team === effectiveTeam &&
       (selectedTypes.length === 0 || selectedTypes.includes(item.type || ''))
     ),
-    [data, effectiveTeam, selectedTypes],
+    [data, ignorarNew, effectiveTeam, selectedTypes],
   );
 
   const stats = useMemo(() => {

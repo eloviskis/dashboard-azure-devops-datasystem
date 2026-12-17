@@ -1,7 +1,7 @@
 // Check de entregasPorSemana (histograma de vazão e Monte Carlo) e estaImpedido. Sem framework: `node metrics.check.mjs`
 // (Node >= 23.6 executa .ts direto por type-stripping nativo; em Node 22.6-23.5 use `node --experimental-strip-types`).
 import assert from 'node:assert/strict';
-import { entregasPorSemana, estaImpedido } from './metrics.ts';
+import { entregasPorSemana, estaImpedido, semBacklogNew } from './metrics.ts';
 
 // Datas sem fuso = hora local, como no navegador. 02/11/2026 é segunda-feira.
 const it = (id, state, closedDate) => ({ workItemId: id, state, closedDate });
@@ -41,4 +41,16 @@ assert.equal(estaImpedido({ state: 'Closed', impedimento: true, tags: '[IMPEDIME
 assert.equal(estaImpedido({ state: 'Active', impedimento: false, tags: 'a; b' }), false);
 assert.equal(estaImpedido({ state: 'Active' }), false, 'sem campo e sem tag');
 
-console.log('✅ metrics: entregasPorSemana (semanas zeradas e janela) + estaImpedido OK');
+// "Ignorar backlog (New)": sai quem está em New/Novo; quem passou por New perde esses dias no Lead Time e no tempo por status
+const concluido = { workItemId: 10, state: 'Closed', leadTime: 14, timeInStatusDays: { New: 10.5, Active: 3 } };
+const semHistorico = { workItemId: 11, state: 'Closed', leadTime: 30 };
+const backlog = [{ workItemId: 12, state: 'New', leadTime: null }, { workItemId: 13, state: 'Novo' }, concluido, semHistorico,
+  { workItemId: 14, state: 'Active', timeInStatusDays: { Novo: 2, Active: 1 } }];
+const ajustado = semBacklogNew(backlog);
+assert.deepEqual(ajustado.map(i => i.workItemId), [10, 11, 14], 'itens em New e em Novo saem');
+assert.deepEqual([ajustado[0].leadTime, ajustado[0].timeInStatusDays], [4, { Active: 3 }], '14 - 10,5 dias em New = 4 (arredonda pra cima)');
+assert.equal(ajustado[1], semHistorico, 'sem histórico de status: fica como está');
+assert.deepEqual(ajustado[2].timeInStatusDays, { Active: 1 }, 'a grafia Novo também sai do tempo por status');
+assert.deepEqual(concluido, { workItemId: 10, state: 'Closed', leadTime: 14, timeInStatusDays: { New: 10.5, Active: 3 } }, 'original intacto');
+
+console.log('✅ metrics: entregasPorSemana (semanas zeradas e janela) + estaImpedido + semBacklogNew OK');
