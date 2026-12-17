@@ -96,7 +96,8 @@ const TeamPerformanceBarChart: React.FC<TeamPerformanceBarChartProps> = ({ data 
 
   const chartData = useMemo(() => {
     const teamPerformance = data.reduce((acc, item) => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return acc; // item sem time não entra no ranking por time
       if (!acc[team]) {
         acc[team] = { name: team, completed: 0, inProgress: 0 };
       }

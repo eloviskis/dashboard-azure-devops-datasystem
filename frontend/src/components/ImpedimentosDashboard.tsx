@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { WorkItem } from '../types';
 import ChartInfoLamp from './ChartInfoLamp';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, PieChart, Pie, Legend } from 'recharts';
+import { COMPLETED_STATES, estaImpedido } from '../utils/metrics';
 
 interface Props {
   data: WorkItem[];
@@ -43,22 +44,23 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div 
-          className="p-4 rounded-t-lg flex justify-between items-center bg-red-600"
+        <div
+          className="p-4 rounded-t-lg flex justify-between items-center"
+          style={{ backgroundColor: data.color }}
         >
           <h2 className="text-white font-bold text-lg">{data.title}</h2>
-          <button 
+          <button
             onClick={onClose}
             className="text-white hover:text-gray-200 text-2xl font-bold leading-none"
           >
             ×
           </button>
         </div>
-        
+
         {/* Content */}
         <div className="p-4 overflow-y-auto flex-1">
           <div className="text-ds-text mb-3 text-sm">
-            Total: <span className="font-bold text-white">{data.items.length}</span> itens impedidos
+            Total: <span className="font-bold text-white">{data.items.length}</span> itens
           </div>
           
           {data.items.length === 0 ? (
@@ -70,11 +72,12 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
                 return (
                   <div 
                     key={item.workItemId || idx}
-                    className="bg-ds-dark-blue border border-ds-border rounded-lg p-4 hover:border-red-500 transition-colors"
+                    className="bg-ds-dark-blue border border-ds-border rounded-lg p-4 hover:border-ds-green transition-colors"
                   >
                     <div className="flex items-start gap-3">
-                      <span 
-                        className="text-xs font-mono px-2 py-1 rounded shrink-0 bg-red-600 text-white"
+                      <span
+                        className="text-xs font-mono px-2 py-1 rounded shrink-0 text-white"
+                        style={{ backgroundColor: data.color }}
                       >
                         #{item.workItemId}
                       </span>
@@ -106,9 +109,16 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
                             <span className="text-ds-text">📊 Status: </span>
                             <span className="text-yellow-400 font-medium">{item.state}</span>
                           </div>
+                          {item.impedimentoDesde && (
+                            <div>
+                              <span className="text-ds-text">🚧 Impedido há: </span>
+                              <span className="text-red-400 font-bold">{calculateDaysStopped(item.impedimentoDesde)} dias</span>
+                              <span className="text-ds-text"> (desde {new Date(item.impedimentoDesde).toLocaleDateString('pt-BR')})</span>
+                            </div>
+                          )}
                           <div>
-                            <span className="text-ds-text">⏱️ Parado há: </span>
-                            <span className="text-red-400 font-bold">{daysStopped} dias</span>
+                            <span className="text-ds-text">⏱️ Sem atualização há: </span>
+                            <span className={item.impedimentoDesde ? 'text-white' : 'text-red-400 font-bold'}>{daysStopped} dias</span>
                           </div>
                           <div>
                             <span className="text-ds-text">📅 Última atualização: </span>
@@ -168,16 +178,19 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
 const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
   const [modalData, setModalData] = useState<ModalData | null>(null);
 
-  // Filtra itens com tag [IMPEDIMENTO]
+  // Campo Impedimento ou tag [IMPEDIMENTO], só item aberto: a mesma regra da Evolução dos Times (estaImpedido).
+  // Item fechado fica fora porque o campo Custom.Impedimento do Azure continua true depois do fechamento.
   const impedimentos = useMemo(() => {
-    return data.filter(item => {
-      if (!item.tags) return false;
-      const tagsStr = Array.isArray(item.tags) ? item.tags.join(';') : item.tags;
-      return tagsStr.toUpperCase().includes('IMPEDIMENTO');
-    }).map(item => ({
-      ...item,
-      daysStopped: calculateDaysStopped((item.changedDate || item.createdDate || '').toString())
-    }));
+    return data.filter(estaImpedido).map(item => {
+      // daysStopped = dias impedido: desde a data em que entrou no impedimento (histórico do Azure DevOps, ver
+      // backend/services/impedimentoDesde.js). Sem a data ainda (antes da 1ª sync), cai na última atualização.
+      const ultimaAtualizacao = (item.changedDate || item.createdDate || '').toString();
+      return {
+        ...item,
+        daysStopped: calculateDaysStopped(item.impedimentoDesde || ultimaAtualizacao),
+        daysNoUpdate: calculateDaysStopped(ultimaAtualizacao),
+      };
+    });
   }, [data]);
 
   // Agrupa por time
@@ -185,7 +198,8 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
     const times = new Map<string, WorkItem[]>();
     
     impedimentos.forEach(item => {
-      const team = item.team || 'Sem Time';
+      const team = item.team;
+      if (!team || team === 'Sem Time') return; // sem time fica no total, mas não é um "time afetado" no gráfico
       if (!times.has(team)) {
         times.set(team, []);
       }
@@ -253,6 +267,38 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
       .slice(0, 10);
   }, [impedimentos]);
 
+  // Itens abertos (não concluídos) — base para os 5 sinais de "parado" abaixo
+  const openItems = useMemo(() => data.filter(item => !COMPLETED_STATES.includes(item.state)), [data]);
+
+  // Parados há mais de 1 dia sem Code Review Nível 1 feito
+  const cr1Pendente = useMemo(() => {
+    return openItems.filter(item => !item.codeReviewLevel1 && calculateDaysStopped((item.changedDate || item.createdDate || '').toString()) > 1);
+  }, [openItems]);
+
+  // CR1 já feito, mas parados há mais de 1 dia sem Code Review Nível 2 feito
+  const cr2Pendente = useMemo(() => {
+    return openItems.filter(item => !!item.codeReviewLevel1 && !item.codeReviewLevel2 && calculateDaysStopped((item.changedDate || item.createdDate || '').toString()) > 1);
+  }, [openItems]);
+
+  // Itens em retrabalho (reincidência > 0) parados há mais de 1 dia
+  const retrabalhoParado = useMemo(() => {
+    return openItems.filter(item => {
+      const r = Number(item.reincidencia);
+      return !isNaN(r) && r > 0 && calculateDaysStopped((item.changedDate || item.createdDate || '').toString()) > 1;
+    });
+  }, [openItems]);
+
+  // Itens abertos com Target Date futura ou vencida
+  const tarefasAVencer = useMemo(() => {
+    const now = Date.now();
+    return openItems.filter(item => item.targetDate && new Date(item.targetDate).getTime() >= now);
+  }, [openItems]);
+
+  const tarefasVencidas = useMemo(() => {
+    const now = Date.now();
+    return openItems.filter(item => item.targetDate && new Date(item.targetDate).getTime() < now);
+  }, [openItems]);
+
   // Handlers de clique
   const handleTimeClick = (data: any, index: number) => {
     const teamData = impedimentosPorTime.find(t => t.team === data.team);
@@ -294,32 +340,76 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
 
       {/* Cards de métricas */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-linear-to-br from-red-600 to-red-800 text-white p-6 rounded-lg shadow-lg">
+        <div className="bg-linear-to-br from-red-600 to-red-800 text-white p-6 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all" onClick={() => setModalData({ title: 'Total de Impedimentos', items: impedimentos, color: '#DC2626' })}>
           <div className="text-sm opacity-90 mb-2">🚫 Total de Impedimentos</div>
           <div className="text-4xl font-bold">{impedimentos.length}</div>
           <div className="text-xs opacity-75 mt-2">Itens bloqueados</div>
         </div>
-        <div className="bg-linear-to-br from-orange-600 to-orange-800 text-white p-6 rounded-lg shadow-lg">
-          <div className="text-sm opacity-90 mb-2">⏱️ Tempo Médio Parado</div>
+        <div className="bg-linear-to-br from-orange-600 to-orange-800 text-white p-6 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all" onClick={() => setModalData({ title: 'Itens usados no Tempo Médio Impedido', items: impedimentos, color: '#EA580C' })}>
+          <div className="text-sm opacity-90 mb-2">⏱️ Tempo Médio Impedido</div>
           <div className="text-4xl font-bold">
-            {impedimentos.length > 0 
+            {impedimentos.length > 0
               ? (impedimentos.reduce((sum, i) => sum + i.daysStopped, 0) / impedimentos.length).toFixed(1)
               : 0
             }
           </div>
           <div className="text-xs opacity-75 mt-2">dias</div>
         </div>
-        <div className="bg-linear-to-br from-yellow-600 to-yellow-800 text-white p-6 rounded-lg shadow-lg">
+        <div className="bg-linear-to-br from-yellow-600 to-yellow-800 text-white p-6 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all" onClick={() => setModalData({ title: 'Impedimentos — Times Afetados', items: impedimentos, color: '#CA8A04' })}>
           <div className="text-sm opacity-90 mb-2">👥 Times Afetados</div>
           <div className="text-4xl font-bold">{impedimentosPorTime.length}</div>
           <div className="text-xs opacity-75 mt-2">equipes com impedimentos</div>
         </div>
-        <div className="bg-linear-to-br from-purple-600 to-purple-800 text-white p-6 rounded-lg shadow-lg">
+        <div className="bg-linear-to-br from-purple-600 to-purple-800 text-white p-6 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all" onClick={() => setModalData({ title: 'Impedimento Mais Crítico', items: top10MaisAntigos.slice(0, 1), color: '#9333EA' })}>
           <div className="text-sm opacity-90 mb-2">🔥 Mais Crítico</div>
           <div className="text-4xl font-bold">
             {top10MaisAntigos.length > 0 ? top10MaisAntigos[0].daysStopped : 0}
           </div>
-          <div className="text-xs opacity-75 mt-2">dias parado</div>
+          <div className="text-xs opacity-75 mt-2">dias impedido</div>
+        </div>
+      </div>
+
+      {/* Outros sinais de item parado */}
+      <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
+        <div
+          className="bg-linear-to-br from-blue-600 to-blue-800 text-white p-5 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all"
+          onClick={() => setModalData({ title: 'Parados > 1 dia sem Code Review N1', items: cr1Pendente, color: '#1E88E5' })}
+        >
+          <div className="text-xs opacity-90 mb-2">🔍 CR1 Pendente</div>
+          <div className="text-3xl font-bold">{cr1Pendente.length}</div>
+          <div className="text-xs opacity-75 mt-2">&gt;1 dia sem Code Review N1</div>
+        </div>
+        <div
+          className="bg-linear-to-br from-cyan-600 to-cyan-800 text-white p-5 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all"
+          onClick={() => setModalData({ title: 'Parados > 1 dia sem Code Review N2', items: cr2Pendente, color: '#00B8A9' })}
+        >
+          <div className="text-xs opacity-90 mb-2">🔎 CR2 Pendente</div>
+          <div className="text-3xl font-bold">{cr2Pendente.length}</div>
+          <div className="text-xs opacity-75 mt-2">&gt;1 dia sem Code Review N2</div>
+        </div>
+        <div
+          className="bg-linear-to-br from-fuchsia-600 to-fuchsia-800 text-white p-5 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all"
+          onClick={() => setModalData({ title: 'Retrabalho parado > 1 dia', items: retrabalhoParado, color: '#8E24AA' })}
+        >
+          <div className="text-xs opacity-90 mb-2">🔁 Retrabalho Parado</div>
+          <div className="text-3xl font-bold">{retrabalhoParado.length}</div>
+          <div className="text-xs opacity-75 mt-2">&gt;1 dia em reincidência</div>
+        </div>
+        <div
+          className="bg-linear-to-br from-amber-600 to-amber-800 text-white p-5 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all"
+          onClick={() => setModalData({ title: 'Tarefas a Vencer', items: tarefasAVencer, color: '#FFD600' })}
+        >
+          <div className="text-xs opacity-90 mb-2">📅 A Vencer</div>
+          <div className="text-3xl font-bold">{tarefasAVencer.length}</div>
+          <div className="text-xs opacity-75 mt-2">Target Date futura</div>
+        </div>
+        <div
+          className="bg-linear-to-br from-rose-700 to-rose-900 text-white p-5 rounded-lg shadow-lg cursor-pointer hover:brightness-110 transition-all"
+          onClick={() => setModalData({ title: 'Tarefas Vencidas', items: tarefasVencidas, color: '#F6416C' })}
+        >
+          <div className="text-xs opacity-90 mb-2">⚠️ Vencidas</div>
+          <div className="text-3xl font-bold">{tarefasVencidas.length}</div>
+          <div className="text-xs opacity-75 mt-2">Target Date no passado</div>
         </div>
       </div>
 
@@ -351,7 +441,7 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
                     contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155' }}
                     labelStyle={{ color: '#fff' }}
                     formatter={(value: number, name: string, props: any) => [
-                      `${value} impedimentos (média: ${props.payload.avgDaysStopped.toFixed(1)} dias parados)`,
+                      `${value} impedimentos (média: ${props.payload.avgDaysStopped.toFixed(1)} dias impedidos)`,
                       'Clique para detalhes'
                     ]}
                   />
@@ -400,8 +490,8 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
 
           {/* Impedimentos por Tempo Parado */}
           <div className="bg-ds-navy p-6 rounded-lg border border-ds-border">
-            <h3 className="text-xl font-bold text-white mb-4">⏱️ Distribuição por Tempo Parado</h3>
-            <ChartInfoLamp info="Distribuição dos impedimentos por faixa de tempo parado (0-3d, 4-7d, 8-14d, 15-30d, 30d+). Muitos itens na faixa alta indica problemas sistêmicos." />
+            <h3 className="text-xl font-bold text-white mb-4">⏱️ Distribuição por Tempo Impedido</h3>
+            <ChartInfoLamp info="Distribuição dos impedimentos por faixa de tempo impedido (0-3d, 4-7d, 8-14d, 15-30d, 30d+), contado desde que o item ficou impedido. Muitos itens na faixa alta indica problemas sistêmicos." />
             <ResponsiveContainer width="100%" height={250}>
               <BarChart data={impedimentosPorTempoParado.map(({ items, ...rest }) => rest)} margin={{ top: 20, right: 30, left: 20, bottom: 20 }}>
                 <XAxis 
@@ -433,8 +523,8 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
               <div className="text-4xl">🚨</div>
               <div>
                 <h3 className="text-2xl font-bold text-white">Top 10 Impedimentos Mais Críticos</h3>
-                <ChartInfoLamp info="Os 10 impedimentos mais antigos/críticos ordenados por dias parados. Clique nos links para abrir no Azure DevOps." />
-                <p className="text-red-200 text-sm">Itens com maior tempo parado - requerem atenção imediata</p>
+                <ChartInfoLamp info="Os 10 itens impedidos há mais tempo. Dias impedido contam desde a revisão em que a tag IMPEDIMENTO ou o campo Impedimento foi marcado (histórico do Azure DevOps). 'Sem atualização' conta desde a última alteração de qualquer tipo no item (comentário, campo, status). Clique nos links para abrir no Azure DevOps." />
+                <p className="text-red-200 text-sm">Itens impedidos há mais tempo - requerem atenção imediata</p>
               </div>
             </div>
 
@@ -454,18 +544,19 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
                     </div>
                     
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-2">
-                        <a 
-                          href={getWorkItemUrl(item.workItemId)} 
-                          target="_blank" 
+                      <div className="flex flex-wrap items-center gap-2 mb-2">
+                        <a
+                          href={getWorkItemUrl(item.workItemId)}
+                          target="_blank"
                           rel="noopener noreferrer"
                           className="text-white hover:text-red-400 font-bold"
                         >
                           #{item.workItemId}
                         </a>
                         <span className="bg-red-600 text-white px-2 py-1 rounded text-xs font-bold">
-                          {item.daysStopped} DIAS PARADO
+                          {item.daysStopped} DIAS IMPEDIDO
                         </span>
+                        <span className="text-red-200 text-xs">sem atualização há {item.daysNoUpdate} dias</span>
                       </div>
                       
                       <a 
@@ -477,7 +568,7 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
                         {item.title}
                       </a>
 
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
                         <div>
                           <span className="text-ds-text">👥 Time: </span>
                           <span className="text-white font-medium">{item.team || 'Sem time'}</span>
@@ -489,6 +580,10 @@ const ImpedimentosDashboard: React.FC<Props> = ({ data }) => {
                         <div>
                           <span className="text-ds-text">👤 Responsável: </span>
                           <span className="text-white font-medium">{item.assignedTo || 'Não atribuído'}</span>
+                        </div>
+                        <div>
+                          <span className="text-ds-text">🚧 Impedido desde: </span>
+                          <span className="text-white">{item.impedimentoDesde ? new Date(item.impedimentoDesde).toLocaleDateString('pt-BR') : '-'}</span>
                         </div>
                         <div>
                           <span className="text-ds-text">📅 Última atualização: </span>

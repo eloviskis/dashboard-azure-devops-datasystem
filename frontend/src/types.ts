@@ -31,14 +31,18 @@ export interface WorkItem {
   storyPoints?: number | null;
   tags?: string | string[];
   url?: string;
+  // Cycle time oficial, em toda a ferramenta (critério da GetNaves): dias completos da primeira entrada no Doing até a
+  // primeira conclusão. Vazio quando o item nunca passou pelo Doing; 0 = concluído em menos de um dia.
   cycleTime?: number | null;
+  // Regra antiga (ativação → conclusão, arredondada para cima), só para o SLA P0 do Painel: é como bate com a planilha.
+  cycleTimeSlaP0?: number | null;
   leadTime?: number | null;
   age?: number;
   // Campos customizados e outros
   tipoCliente?: string | null;
   codeReviewLevel1?: string | null;
   codeReviewLevel2?: string | null;
-  // Campo simulado no frontend para análise de gargalos
+  // Tempo real (em dias) passado em cada status, calculado a partir do histórico de transições do Azure DevOps
   timeInStatusDays?: Record<string, number>;
   // Campos para análise de causa raiz em Issues (nomes corretos do Azure DevOps)
   priority?: number | string | null;
@@ -70,12 +74,15 @@ export interface WorkItem {
   identificacao?: string | null;    // Custom.7ac99842... - Quem identificou (Cliente, Interno, etc)
   falhaDoProcesso?: string | null;  // Custom.Falhadoprocesso - Por que o problema ocorreu
   impedimento?: boolean | null;     // Custom.Impedimento - item com impedimento ativo
+  impedimentoDesde?: string | null; // desde quando está impedido (histórico do Azure DevOps; backend/services/impedimentoDesde.js)
   bloqueio?: boolean | null;        // Custom.Bloqueio - bloqueio externo ao time
   // Campos de estimativa de tempo (Tasks)
   originalEstimate?: number | null; // Estimativa original em horas
   remainingWork?: number | null;    // Trabalho restante em horas
   completedWork?: number | null;    // Trabalho completado em horas
   parentId?: number | null;         // ID do item pai (User Story/Issue)
+  startDate?: string | null;        // Microsoft.VSTS.Scheduling.StartDate — início planejado (Gantt)
+  targetDate?: string | null;       // Microsoft.VSTS.Scheduling.TargetDate — data alvo/fim planejado (Gantt)
   [key: string]: any;
 }
 
@@ -95,6 +102,7 @@ export interface WorkItemFilters {
   customEndDate?: string;
   excludeImpedimentos?: boolean;
   excludeBloqueios?: boolean;
+  excludeNew?: boolean; // "Ignorar backlog (New)": semBacklogNew (utils/metrics.ts) nas métricas de estoque e espera
 }
 
 // Pull Request
@@ -102,6 +110,8 @@ export interface PullRequestReviewer {
   name: string;
   vote: number; // 10=approved, 5=approved with suggestions, 0=no vote, -5=waiting, -10=rejected
   isRequired?: boolean;
+  isContainer?: boolean; // true = grupo (ex: "Code Review"), não é uma pessoa
+  team?: string | null; // time em que essa pessoa mais aparece como dev nos work items
 }
 
 export interface PullRequest {
@@ -121,5 +131,7 @@ export interface PullRequest {
   votes: { name: string; vote: number }[];
   hasValidaCRLabel: boolean;
   lifetimeDays: number | null;
+  // null = ainda não sincronizado do Azure (não confundir com PR de zero arquivos)
+  changedFilesCount?: number | null;
   url: string;
 }

@@ -2,7 +2,7 @@ import React, { useState, useMemo, Component, ErrorInfo, ReactNode } from 'react
 import './RootCauseDashboard.css';
 import { WorkItem } from '../types';
 import ChartInfoLamp from './ChartInfoLamp';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, Legend, LabelList } from 'recharts';
 import { startOfMonth, endOfMonth, subMonths, isWithinInterval, parseISO } from 'date-fns';
 
 interface Props {
@@ -284,8 +284,11 @@ export const RootCauseDashboard: React.FC<Props> = ({ data, allData, periodStart
     acc[comp] = (acc[comp] || 0) + 1;
     return acc;
   }, {} as Record<string, number>);
+  // rotulo = "qtd (pct%)" na ponta da barra (Complexidade e Plataforma eram pizzas)
+  const comRotulo = ([name, value]: [string, number]) =>
+    ({ name, value, rotulo: `${value} (${Math.round((value / issuesCorrecao.length) * 100)}%)` });
   const complexityChart = Object.entries(complexityCounts)
-    .map(([name, value]) => ({ name, value }))
+    .map(comRotulo)
     .sort((a, b) => b.value - a.value);
 
   // Issues por Squad
@@ -305,7 +308,7 @@ export const RootCauseDashboard: React.FC<Props> = ({ data, allData, periodStart
     return acc;
   }, {} as Record<string, number>);
   const platformChart = Object.entries(platformCounts)
-    .map(([name, value]) => ({ name, value }))
+    .map(comRotulo)
     .sort((a, b) => b.value - a.value);
 
   // Issues por Desenvolvedor Responsável
@@ -546,32 +549,32 @@ export const RootCauseDashboard: React.FC<Props> = ({ data, allData, periodStart
 
       {/* Cards de métricas */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-        <div className="bg-purple-700 text-white p-4 rounded-lg">
+        <div className="bg-purple-700 text-white p-4 rounded-lg cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setModalData({ title: 'Issues Criadas', items: issuesCriadas, color: '#7C3AED' })}>
           <div className="text-lg font-bold">Issues Criadas</div>
           <div className="text-3xl">{issuesCriadas.length}</div>
           <div>Work items</div>
         </div>
-        <div className="bg-green-700 text-white p-4 rounded-lg">
+        <div className="bg-green-700 text-white p-4 rounded-lg cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setModalData({ title: 'Issues Fechadas', items: issuesFechadas, color: '#15803D' })}>
           <div className="text-lg font-bold">Issues Fechadas</div>
           <div className="text-3xl">{issuesFechadas.length}</div>
           <div>Work items</div>
         </div>
-        <div className="bg-orange-700 text-white p-4 rounded-lg">
+        <div className="bg-orange-700 text-white p-4 rounded-lg cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setModalData({ title: 'Issues de Correção', items: issuesCorrecao, color: '#C2410C' })}>
           <div className="text-lg font-bold">Issues de Correção</div>
           <div className="text-3xl">{issuesCorrecao.length}</div>
           <div>Work items</div>
         </div>
-        <div className="bg-blue-700 text-white p-4 rounded-lg">
+        <div className="bg-blue-700 text-white p-4 rounded-lg cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setModalData({ title: 'Outras Issues', items: issuesOutrosType, color: '#1D4ED8' })}>
           <div className="text-lg font-bold">Outras Issues</div>
           <div className="text-3xl">{issuesOutrosType.length}</div>
           <div>Work items</div>
         </div>
-        <div className="bg-gray-700 text-white p-4 rounded-lg">
+        <div className="bg-gray-700 text-white p-4 rounded-lg cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setModalData({ title: 'Correções sem Causa Raiz', items: issuesSemCausaRaiz, color: '#4B5563' })}>
           <div className="text-lg font-bold">Correções sem Causa Raíz</div>
           <div className="text-3xl">{issuesSemCausaRaiz.length}</div>
           <div>Work items</div>
         </div>
-        <div className="bg-red-700 text-white p-4 rounded-lg">
+        <div className="bg-red-700 text-white p-4 rounded-lg cursor-pointer hover:opacity-90 transition-opacity" onClick={() => setModalData({ title: 'P0 do mês', items: issuesP0, color: '#B91C1C' })}>
           <div className="text-lg font-bold">P0 do mês</div>
           <div className="text-3xl">{issuesP0.length}</div>
           <div>Work items</div>
@@ -782,24 +785,18 @@ export const RootCauseDashboard: React.FC<Props> = ({ data, allData, periodStart
               </div>
             </div>
           ) : (
-            <ResponsiveContainer width="100%" height={250}>
-              <PieChart>
-                <Pie
-                  data={complexityChart}
-                  cx="50%"
-                  cy="50%"
-                  outerRadius={80}
-                  label={({ name, value }) => `${name}: ${value}`}
-                  dataKey="value"
-                  cursor="pointer"
-                  onClick={(entry, index) => handleComplexityClick(entry, index)}
-                >
-                  {complexityChart.map((entry, idx) => (
-                    <Cell key={`cell-${entry.name}`} fill={COLORS[idx % COLORS.length]} />
-                  ))}
-                </Pie>
+            <ResponsiveContainer width="100%" height={Math.max(250, complexityChart.length * 28)}>
+              <BarChart data={complexityChart} layout="vertical" margin={{ top: 5, right: 70, left: 20, bottom: 5 }}>
+                <XAxis type="number" tick={{ fill: '#FFD600', fontSize: 12 }} axisLine={false} allowDecimals={false} />
+                <YAxis type="category" dataKey="name" tick={{ fill: '#fff', fontSize: 11 }} width={120} axisLine={false} />
                 <Tooltip formatter={(value: number) => [`${value} issues (clique)`, 'Qtd']} contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', color: '#fff' }} />
-              </PieChart>
+                <Bar dataKey="value" radius={[0, 4, 4, 0]} cursor="pointer" onClick={(data, index) => handleComplexityClick(data, index)}>
+                  {complexityChart.map(entry => (
+                    <Cell key={`cell-${entry.name}`} fill={entry.name === '(não informado)' ? '#666' : '#47C5FB'} />
+                  ))}
+                  <LabelList dataKey="rotulo" position="right" fill="#e6f1ff" fontSize={11} />
+                </Bar>
+              </BarChart>
             </ResponsiveContainer>
           )}
         </div>
@@ -846,24 +843,18 @@ export const RootCauseDashboard: React.FC<Props> = ({ data, allData, periodStart
               </div>
             </div>
           ) : (
-            <ResponsiveContainer width="100%" height={250}>
-              <PieChart>
-                <Pie
-                  data={platformChart}
-                  cx="50%"
-                  cy="50%"
-                  outerRadius={80}
-                  label={({ name, value }) => `${name}: ${value}`}
-                  dataKey="value"
-                  cursor="pointer"
-                  onClick={(entry, index) => handlePlatformClick(entry, index)}
-                >
-                  {platformChart.map((entry, idx) => (
-                    <Cell key={`cell-${entry.name}`} fill={COLORS[idx % COLORS.length]} />
-                  ))}
-                </Pie>
+            <ResponsiveContainer width="100%" height={Math.max(250, platformChart.length * 28)}>
+              <BarChart data={platformChart} layout="vertical" margin={{ top: 5, right: 70, left: 20, bottom: 5 }}>
+                <XAxis type="number" tick={{ fill: '#FFD600', fontSize: 12 }} axisLine={false} allowDecimals={false} />
+                <YAxis type="category" dataKey="name" tick={{ fill: '#fff', fontSize: 11 }} width={120} axisLine={false} />
                 <Tooltip formatter={(value: number) => [`${value} issues (clique)`, 'Qtd']} contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', color: '#fff' }} />
-              </PieChart>
+                <Bar dataKey="value" radius={[0, 4, 4, 0]} cursor="pointer" onClick={(data, index) => handlePlatformClick(data, index)}>
+                  {platformChart.map(entry => (
+                    <Cell key={`cell-${entry.name}`} fill={entry.name === '(não informado)' ? '#666' : '#47C5FB'} />
+                  ))}
+                  <LabelList dataKey="rotulo" position="right" fill="#e6f1ff" fontSize={11} />
+                </Bar>
+              </BarChart>
             </ResponsiveContainer>
           )}
         </div>

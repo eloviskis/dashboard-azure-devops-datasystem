@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, LabelList, Tooltip, ResponsiveContainer } from 'recharts';
 import { WorkItem } from '../types.ts';
 import { CHART_COLORS } from '../constants.ts';
 import { EmptyState } from './ChartStates.tsx';
@@ -101,59 +101,39 @@ const ClientItemDistributionChart: React.FC<ClientItemDistributionChartProps> = 
     }, {} as Record<string, number>);
 
     return Object.entries(itemsByClient)
-      .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => (b.value as number) - (a.value as number));
+      .map(([name, value]) => ({ name, value, pct: Math.round((value / data.length) * 100) }))
+      .sort((a, b) => b.value - a.value);
   }, [data]);
 
   const handleClick = (entry: any) => {
     const items = data.filter(item => (item.tipoCliente || 'Não especificado') === entry.name);
-    const colorIndex = chartData.findIndex(d => d.name === entry.name);
-    setModalData({
-      title: `Cliente: ${entry.name}`,
-      items,
-      color: CHART_COLORS.palette[colorIndex % CHART_COLORS.palette.length]
-    });
+    setModalData({ title: `Cliente: ${entry.name}`, items, color: '#47C5FB' });
   };
 
   if (chartData.length === 0) {
     return <EmptyState message="Nenhum dado de cliente para exibir." />;
   }
 
+  // Barras ordenadas no lugar da pizza: com muitos tipos de cliente as fatias ficavam ilegíveis
   return (
     <>
       <ItemListModal data={modalData} onClose={() => setModalData(null)} />
-      <ResponsiveContainer width="100%" height={300}>
-        <PieChart>
-          <Pie
-            data={chartData}
-            cx="50%"
-            cy="50%"
-            labelLine={false}
-            outerRadius={80}
-            fill="#8884d8"
-            dataKey="value"
-            nameKey="name"
-            cursor="pointer"
-            onClick={handleClick}
-          >
-            {chartData.map((entry, index) => (
-              <Cell key={`cell-${index}`} fill={CHART_COLORS.palette[index % CHART_COLORS.palette.length]} />
-            ))}
-          </Pie>
-          <Tooltip 
-            contentStyle={{ 
-              backgroundColor: '#0a192f', 
-              border: '1px solid #64ffda', 
-              borderRadius: '8px',
-              color: '#e6f1ff',
-              padding: '10px 14px'
-            }}
+      <ResponsiveContainer width="100%" height={Math.max(250, chartData.length * 28)}>
+        <BarChart data={chartData} layout="vertical" margin={{ left: 10, right: 60 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} horizontal={false} />
+          <XAxis type="number" stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} allowDecimals={false} />
+          <YAxis type="category" dataKey="name" stroke={CHART_COLORS.text} tick={{ fontSize: 11 }} width={130} />
+          <Tooltip
+            cursor={{ fill: 'rgba(100, 255, 218, 0.06)' }}
+            contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }}
             labelStyle={{ color: '#64ffda', fontWeight: 'bold', marginBottom: '4px' }}
             itemStyle={{ color: '#e6f1ff' }}
-            formatter={(value: number, name: string) => [value, `${name} (clique para ver)`]} 
+            formatter={(v: number, _n: string, p: any) => [`${v} itens (${p.payload.pct}%) — clique para ver`, 'Itens']}
           />
-          <Legend />
-        </PieChart>
+          <Bar dataKey="value" fill="#47C5FB" radius={[0, 4, 4, 0]} cursor="pointer" onClick={handleClick}>
+            <LabelList dataKey="pct" position="right" formatter={(v: number) => `${v}%`} fill="#e6f1ff" fontSize={11} />
+          </Bar>
+        </BarChart>
       </ResponsiveContainer>
     </>
   );

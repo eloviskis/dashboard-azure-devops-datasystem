@@ -6,14 +6,81 @@ import {
   ResponsiveContainer, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
   BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, Legend, LineChart, Line
 } from 'recharts';
-import { subMonths, isWithinInterval, startOfMonth, endOfMonth, format, eachWeekOfInterval, endOfWeek, subDays } from 'date-fns';
+import { subMonths, isWithinInterval, startOfMonth, endOfMonth, format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import { getLastNPeriods, PeriodGroupMode, PERIOD_GROUP_MODE_OPTIONS } from '../utils/periodGrouping';
+import { exportItemsXlsx, getWorkItemColumns } from '../utils/exportXlsx';
+import { p85 } from '../utils/metrics';
+import { METAS_PADRAO, TIPOS_FLUXO_CT, faixaDoTime } from '../utils/painelMensal';
 
 interface TeamInsightsDashboardProps {
   data: WorkItem[];
 }
 
+interface ModalData {
+  title: string;
+  items: WorkItem[];
+  color: string;
+}
+
+const AZURE_DEVOPS_BASE_URL = 'https://dev.azure.com/datasystemsoftwares/USE/_workitems/edit';
+
+const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> = ({ data, onClose }) => {
+  if (!data) return null;
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50" onClick={onClose}>
+      <div className="bg-ds-navy border border-ds-border rounded-lg shadow-2xl max-w-4xl w-full mx-4 max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="p-4 rounded-t-lg flex justify-between items-center" style={{ backgroundColor: data.color }}>
+          <h2 className="text-white font-bold text-lg">{data.title}</h2>
+          <button onClick={onClose} className="text-white hover:text-gray-200 text-2xl font-bold leading-none">×</button>
+        </div>
+        <div className="p-4 overflow-y-auto flex-1">
+          <div className="text-ds-text mb-3 text-sm">
+            Total: <span className="font-bold text-white">{data.items.length}</span> itens
+          </div>
+          {data.items.length === 0 ? (
+            <div className="text-ds-text text-center py-8">Nenhum item encontrado</div>
+          ) : (
+            <ul className="space-y-2">
+              {data.items.map((item, idx) => (
+                <li key={item.workItemId || idx} className="bg-ds-dark-blue border border-ds-border rounded-lg p-3 hover:border-ds-green transition-colors">
+                  <div className="flex items-start gap-3">
+                    <span className="text-xs font-mono px-2 py-1 rounded shrink-0 text-white" style={{ backgroundColor: data.color }}>
+                      #{item.workItemId}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <a href={item.url || `${AZURE_DEVOPS_BASE_URL}/${item.workItemId}`} target="_blank" rel="noopener noreferrer" className="text-white hover:text-ds-green font-medium block truncate mb-1" title={item.title}>
+                        {item.title}
+                      </a>
+                      <div className="grid grid-cols-2 gap-1 text-xs text-ds-text">
+                        <div>👤 {item.assignedTo || 'Não atribuído'}</div>
+                        <div>👥 {item.team || 'Sem time'}</div>
+                        <div>🏷️ {item.type}</div>
+                        <div>📊 {item.state}</div>
+                      </div>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="p-4 border-t border-ds-border">
+          <button onClick={onClose} className="w-full bg-ds-border hover:bg-ds-green text-white py-2 px-4 rounded-lg transition-colors">Fechar</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const COMPLETED_STATES = ['Done', 'Concluído', 'Closed', 'Fechado', 'Finished', 'Resolved', 'Pronto'];
+// Data do item na janela, igual ao filtro de período do resto da ferramenta: concluído pela data de conclusão, o resto
+// pela última movimentação. Antes era pela criação, o que tirava do throughput o que foi aberto antes e fechado no período.
+const dataNaJanela = (item: WorkItem) => new Date(
+  (COMPLETED_STATES.includes(item.state) && item.closedDate ? item.closedDate : item.changedDate || item.createdDate || '') as string
+);
+// Cycle Time oficial (Painel por Time): P85 das Issues e User Stories concluídas.
+const entraNoCT = (item: WorkItem) => COMPLETED_STATES.includes(item.state) && TIPOS_FLUXO_CT.includes(item.type) && item.cycleTime != null;
 const BUG_TYPES = ['Bug'];
 const ISSUE_TYPES = ['Issue'];
 
@@ -25,6 +92,9 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
   const [selectedMonth, setSelectedMonth] = useState<string>('');
   const [customStart, setCustomStart] = useState<string>('');
   const [customEnd, setCustomEnd] = useState<string>('');
+  const [modalData, setModalData] = useState<ModalData | null>(null);
+  const [scoreGroupMode, setScoreGroupMode] = useState<PeriodGroupMode>('weekly');
+  const [exportingXlsx, setExportingXlsx] = useState(false);
 
   const teams = useMemo(() => {
     return [...new Set(data.map(i => i.team).filter(Boolean) as string[])].sort();
@@ -55,6 +125,13 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
     return { start: new Date(now.getTime() - days * 24 * 60 * 60 * 1000), end: now };
   }, [periodType, selectedMonth, customStart, customEnd]);
 
+  // Itens do time selecionado dentro do período — fonte única "o que está visível na tela" (usada
+  // pela previsibilidade e pela exportação; antes cada uma recalculava isso separadamente).
+  const selectedTeamItems = useMemo(() => {
+    if (!selectedTeam) return [];
+    return data.filter(item => item.team === selectedTeam && isWithinInterval(dataNaJanela(item), { start: dateRange.start, end: dateRange.end }));
+  }, [data, dateRange, selectedTeam]);
+
   // Compute team stats
   const teamStats = useMemo(() => {
     const stats: Record<string, {
@@ -63,13 +140,11 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
       throughput: number; members: Set<string>;
     }> = {};
 
-    const filteredByDate = data.filter(item => {
-      const d = new Date(item.createdDate || '');
-      return isWithinInterval(d, { start: dateRange.start, end: dateRange.end });
-    });
+    const filteredByDate = data.filter(item => isWithinInterval(dataNaJanela(item), { start: dateRange.start, end: dateRange.end }));
 
     filteredByDate.forEach(item => {
-      const team = item.team || 'Sem Time';
+      if (!item.team || item.team === 'Sem Time') return; // item sem time fica fora dos rankings
+      const team = item.team;
       if (!stats[team]) {
         stats[team] = { completed: 0, total: 0, bugs: 0, issues: 0, cycleTimes: [], leadTimes: [], throughput: 0, members: new Set() };
       }
@@ -78,7 +153,7 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
       if (COMPLETED_STATES.includes(item.state)) {
         stats[team].completed++;
         stats[team].throughput++;
-        if (item.cycleTime != null) stats[team].cycleTimes.push(item.cycleTime as number);
+        if (entraNoCT(item)) stats[team].cycleTimes.push(item.cycleTime as number);
         if (item.leadTime != null) stats[team].leadTimes.push(item.leadTime as number);
       }
       if (BUG_TYPES.includes(item.type)) stats[team].bugs++;
@@ -86,7 +161,6 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
     });
 
     return Object.entries(stats).map(([team, s]) => {
-      const avgCT = s.cycleTimes.length > 0 ? s.cycleTimes.reduce((a, b) => a + b, 0) / s.cycleTimes.length : 0;
       const avgLT = s.leadTimes.length > 0 ? s.leadTimes.reduce((a, b) => a + b, 0) / s.leadTimes.length : 0;
       const completionRate = s.total > 0 ? (s.completed / s.total) * 100 : 0;
       const bugRate = s.total > 0 ? ((s.bugs + s.issues) / s.total) * 100 : 0;
@@ -94,7 +168,7 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
         team,
         completed: s.completed,
         total: s.total,
-        avgCycleTime: Math.round(avgCT * 10) / 10,
+        ctP85: p85(s.cycleTimes), // null = time sem Issue/User Story concluída no período
         avgLeadTime: Math.round(avgLT * 10) / 10,
         throughput: s.throughput,
         completionRate: Math.round(completionRate * 10) / 10,
@@ -108,12 +182,14 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
 
   // Global averages
   const globalAvg = useMemo(() => {
-    if (teamStats.length === 0) return { avgCT: 0, throughput: 0, completionRate: 0, bugRate: 0 };
-    const avgCT = teamStats.reduce((a, t) => a + t.avgCycleTime, 0) / teamStats.length;
+    if (teamStats.length === 0) return { ctP85: null, throughput: 0, completionRate: 0, bugRate: 0 };
+    // Cycle Time: média do P85 dos times que têm o número, como a linha Média do Painel por Time
+    const comCT = teamStats.map(t => t.ctP85).filter((v): v is number => v != null);
+    const ctP85 = comCT.length ? Math.round((comCT.reduce((a, b) => a + b, 0) / comCT.length) * 10) / 10 : null;
     const throughput = teamStats.reduce((a, t) => a + t.throughput, 0) / teamStats.length;
     const completionRate = teamStats.reduce((a, t) => a + t.completionRate, 0) / teamStats.length;
     const bugRate = teamStats.reduce((a, t) => a + t.bugRate, 0) / teamStats.length;
-    return { avgCT: Math.round(avgCT * 10) / 10, throughput: Math.round(throughput), completionRate: Math.round(completionRate * 10) / 10, bugRate: Math.round(bugRate * 10) / 10 };
+    return { ctP85, throughput: Math.round(throughput), completionRate: Math.round(completionRate * 10) / 10, bugRate: Math.round(bugRate * 10) / 10 };
   }, [teamStats]);
 
   const selectedStats = useMemo(() => teamStats.find(t => t.team === selectedTeam), [teamStats, selectedTeam]);
@@ -123,11 +199,11 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
     if (!selectedStats || teamStats.length === 0) return null;
     
     const maxTP = Math.max(...teamStats.map(t => t.throughput), 1);
-    const maxCT = Math.max(...teamStats.map(t => t.avgCycleTime), 1);
+    const maxCT = Math.max(...teamStats.map(t => t.ctP85 ?? 0), 1);
     
     const tpScore = (selectedStats.throughput / maxTP) * 100;
     const completionScore = selectedStats.completionRate;
-    const ctScore = Math.max(0, 100 - (selectedStats.avgCycleTime / maxCT) * 100);
+    const ctScore = selectedStats.ctP85 == null ? 50 : Math.max(0, 100 - (selectedStats.ctP85 / maxCT) * 100);
     const qualityScore = Math.max(0, 100 - selectedStats.bugRate);
     const perCapita = selectedStats.throughput / (selectedStats.members || 1);
     const maxPerCapita = Math.max(...teamStats.map(t => t.throughput / (t.members || 1)), 1);
@@ -144,8 +220,8 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
     if (completionScore >= 70) strengths.push('Taxa de conclusão excelente');
     else if (completionScore < 40) weaknesses.push('Taxa de conclusão baixa');
     
-    if (ctScore >= 70) strengths.push('Cycle Time rápido');
-    else if (ctScore < 40) weaknesses.push('Cycle Time lento');
+    if (selectedStats.ctP85 != null && ctScore >= 70) strengths.push('Cycle Time rápido');
+    else if (selectedStats.ctP85 != null && ctScore < 40) weaknesses.push('Cycle Time lento');
     
     if (qualityScore >= 80) strengths.push('Qualidade alta');
     else if (qualityScore < 60) weaknesses.push('Taxa de bugs elevada');
@@ -162,18 +238,20 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
     const maxValues = {
       throughput: Math.max(...teamStats.map(t => t.throughput), 1),
       completionRate: 100,
-      cycleTime: Math.max(...teamStats.map(t => t.avgCycleTime), 1),
+      cycleTime: Math.max(...teamStats.map(t => t.ctP85 ?? 0), 1),
       quality: 100,
       velocity: Math.max(...teamStats.map(t => t.throughput / (t.members || 1)), 1),
     };
 
+    // Sem Cycle Time (time sem Issue/User Story concluída) fica no meio do eixo, nem rápido nem lento.
+    const notaCT = (ct: number | null) => ct == null ? 50 : Math.round(Math.max(0, 100 - (ct / maxValues.cycleTime) * 100));
     const teamVelocity = selectedStats.throughput / (selectedStats.members || 1);
     const globalVelocity = globalAvg.throughput / (teamStats.reduce((a, t) => a + t.members, 0) / teamStats.length || 1);
 
     return [
       { metric: 'Throughput', team: Math.round((selectedStats.throughput / maxValues.throughput) * 100), global: Math.round((globalAvg.throughput / maxValues.throughput) * 100) },
       { metric: 'Conclusão', team: Math.round(selectedStats.completionRate), global: Math.round(globalAvg.completionRate) },
-      { metric: 'Velocidade CT', team: Math.round(Math.max(0, 100 - (selectedStats.avgCycleTime / maxValues.cycleTime) * 100)), global: Math.round(Math.max(0, 100 - (globalAvg.avgCT / maxValues.cycleTime) * 100)) },
+      { metric: 'Velocidade CT', team: notaCT(selectedStats.ctP85), global: notaCT(globalAvg.ctP85) },
       { metric: 'Qualidade', team: Math.round(Math.max(0, 100 - selectedStats.bugRate)), global: Math.round(Math.max(0, 100 - globalAvg.bugRate)) },
       { metric: 'Vel. Individual', team: Math.round((teamVelocity / maxValues.velocity) * 100), global: Math.round((globalVelocity / maxValues.velocity) * 100) },
     ];
@@ -182,11 +260,7 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
   // Predictability Score (#10): based on cycle time standard deviation
   const predictability = useMemo(() => {
     if (!selectedStats) return null;
-    const filteredByDate = data.filter(item => {
-      const d = new Date(item.createdDate || '');
-      return isWithinInterval(d, { start: dateRange.start, end: dateRange.end }) && item.team === selectedTeam;
-    });
-    const completed = filteredByDate.filter(i => COMPLETED_STATES.includes(i.state) && i.cycleTime != null);
+    const completed = selectedTeamItems.filter(i => COMPLETED_STATES.includes(i.state) && i.cycleTime != null);
     if (completed.length < 3) return null;
 
     const cts = completed.map(i => i.cycleTime as number);
@@ -197,43 +271,42 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
     const score = cv <= 30 ? 100 : cv <= 60 ? 80 : cv <= 100 ? 50 : 20;
     const label = score >= 80 ? 'Previsível' : score >= 50 ? 'Moderado' : 'Imprevisível';
     return { score, cv: Math.round(cv), stdDev: Math.round(stdDev * 10) / 10, avg: Math.round(avg * 10) / 10, label, count: completed.length };
-  }, [selectedStats, data, dateRange, selectedTeam]);
+  }, [selectedStats, selectedTeamItems]);
 
-  // Score trend over time - weekly (#13)
+  // Score trend over time - últimos 12 períodos, granularidade escolhida pelo usuário (#13)
   const scoreTrend = useMemo(() => {
     if (!selectedTeam) return [];
-    const now = new Date();
-    const start = subDays(now, 84); // 12 weeks
-    const weeks = eachWeekOfInterval({ start, end: now }, { weekStartsOn: 1 });
-    
-    return weeks.map(weekStart => {
-      const wEnd = endOfWeek(weekStart, { weekStartsOn: 1 });
+    const buckets = getLastNPeriods(scoreGroupMode, 12);
+
+    return buckets.map(({ label, start: weekStart, end: wEnd }) => {
       const teamItems = data.filter(item => {
-        const d = new Date(item.changedDate || item.createdDate || '');
+        const d = dataNaJanela(item);
         return item.team === selectedTeam && d >= weekStart && d <= wEnd;
       });
       const completed = teamItems.filter(i => COMPLETED_STATES.includes(i.state));
-      const withCT = completed.filter(i => i.cycleTime != null);
       const throughput = completed.length;
-      const avgCT = withCT.length > 0 ? withCT.reduce((s, i) => s + (i.cycleTime as number), 0) / withCT.length : 0;
+      const ctP85 = p85(teamItems.filter(entraNoCT).map(i => i.cycleTime as number));
       const bugs = teamItems.filter(i => BUG_TYPES.includes(i.type) || ISSUE_TYPES.includes(i.type)).length;
       const bugRate = teamItems.length > 0 ? (bugs / teamItems.length) * 100 : 0;
       const completionRate = teamItems.length > 0 ? (completed.length / teamItems.length) * 100 : 0;
       
       // Simplified weekly score
       const tpScore = Math.min(throughput * 10, 100);
-      const ctScore = avgCT <= 3 ? 100 : avgCT <= 7 ? 80 : avgCT <= 14 ? 50 : 20;
+      // Cycle Time P85 contra a meta do Painel (≤ 34 dias; Sustentação ≤ 12); sem Issue/User Story concluída = neutro
+      const metaCT = faixaDoTime(METAS_PADRAO.cycle, selectedTeam).max ?? 34;
+      const ctScore = ctP85 == null ? 50 : ctP85 <= metaCT ? 100 : ctP85 <= metaCT * 1.5 ? 50 : 20;
       const qualityScore = Math.max(0, 100 - bugRate * 2);
       const score = Math.round((tpScore * 0.3 + ctScore * 0.3 + qualityScore * 0.2 + completionRate * 0.2));
 
       return {
-        week: format(weekStart, 'dd/MM', { locale: ptBR }),
+        week: label,
         score: Math.min(score, 100),
         throughput,
-        avgCT: Math.round(avgCT * 10) / 10,
+        ctP85,
+        items: completed,
       };
     });
-  }, [selectedTeam, data]);
+  }, [selectedTeam, data, scoreGroupMode]);
 
   // Generate insights
   const insights = useMemo(() => {
@@ -246,10 +319,11 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
     else result.push({ icon: '📈', text: `${tpRank}º em throughput (${selectedStats.throughput} entregas). Busque aumentar a vazão.`, type: 'improvement' });
 
     // Cycle time comparison
-    if (selectedStats.avgCycleTime < globalAvg.avgCT * 0.8) {
-      result.push({ icon: '🚀', text: `Cycle Time ${Math.round(((globalAvg.avgCT - selectedStats.avgCycleTime) / globalAvg.avgCT) * 100)}% melhor que a média global.`, type: 'strength' });
-    } else if (selectedStats.avgCycleTime > globalAvg.avgCT * 1.2) {
-      result.push({ icon: '⏱️', text: `Cycle Time ${Math.round(((selectedStats.avgCycleTime - globalAvg.avgCT) / globalAvg.avgCT) * 100)}% acima da média. Revise gargalos.`, type: 'risk' });
+    const ct = selectedStats.ctP85, ctMedia = globalAvg.ctP85;
+    if (ct != null && ctMedia != null && ct < ctMedia * 0.8) {
+      result.push({ icon: '🚀', text: `Cycle Time P85 ${Math.round(((ctMedia - ct) / ctMedia) * 100)}% melhor que a média dos times.`, type: 'strength' });
+    } else if (ct != null && ctMedia != null && ct > ctMedia * 1.2) {
+      result.push({ icon: '⏱️', text: `Cycle Time P85 ${Math.round(((ct - ctMedia) / ctMedia) * 100)}% acima da média dos times. Revise gargalos.`, type: 'risk' });
     }
 
     // Bug rate
@@ -278,8 +352,19 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
     return result;
   }, [selectedStats, selectedTeam, teamStats, globalAvg]);
 
+  const handleExportXlsx = async () => {
+    if (selectedTeamItems.length === 0) return;
+    setExportingXlsx(true);
+    try {
+      await exportItemsXlsx(selectedTeamItems, getWorkItemColumns(), `TeamInsights_${selectedTeam}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      <ItemListModal data={modalData} onClose={() => setModalData(null)} />
       {/* Filters */}
       <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
         <div className="flex flex-wrap items-center gap-4">
@@ -338,6 +423,15 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
               </div>
             </div>
           )}
+
+          <button
+            onClick={handleExportXlsx}
+            disabled={exportingXlsx || selectedTeamItems.length === 0}
+            className="ml-auto px-3 py-2 text-xs rounded-md font-medium bg-ds-green text-ds-dark-blue hover:bg-ds-green/80 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            title="Exporta os itens do time/período selecionado para .xlsx"
+          >
+            {exportingXlsx ? 'Exportando…' : `📥 Exportar .xlsx (${selectedTeamItems.length})`}
+          </button>
         </div>
       </div>
 
@@ -351,7 +445,10 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
           {/* Rankings */}
           {/* Team Score */}
           {teamScore && (
-            <div className="bg-ds-navy p-6 rounded-lg border border-ds-border">
+            <div
+              className="bg-ds-navy p-6 rounded-lg border border-ds-border cursor-pointer hover:border-ds-green transition-colors"
+              onClick={() => setModalData({ title: `Score Geral — ${selectedTeam}`, items: selectedTeamItems, color: '#64FFDA' })}
+            >
               <div className="flex flex-wrap items-center gap-8">
                 <div className="text-center">
                   <p className="text-ds-text text-sm mb-2">Score Geral do Time</p>
@@ -391,12 +488,16 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
           {/* Rankings */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[
-              { label: 'Ranking Throughput', value: `${teamStats.sort((a, b) => b.throughput - a.throughput).findIndex(t => t.team === selectedTeam) + 1}º`, sub: `${selectedStats.throughput} entregas` },
-              { label: 'Ranking Cycle Time', value: `${[...teamStats].sort((a, b) => a.avgCycleTime - b.avgCycleTime).findIndex(t => t.team === selectedTeam) + 1}º`, sub: `${selectedStats.avgCycleTime} dias` },
-              { label: 'Ranking Qualidade', value: `${[...teamStats].sort((a, b) => a.bugRate - b.bugRate).findIndex(t => t.team === selectedTeam) + 1}º`, sub: `${selectedStats.bugRate}% bugs/issues` },
-              { label: 'Membros Ativos', value: `${selectedStats.members}`, sub: `${(selectedStats.throughput / (selectedStats.members || 1)).toFixed(1)} entregas/pessoa` },
+              { label: 'Ranking Throughput', value: `${teamStats.sort((a, b) => b.throughput - a.throughput).findIndex(t => t.team === selectedTeam) + 1}º`, sub: `${selectedStats.throughput} entregas`, items: selectedTeamItems.filter(i => COMPLETED_STATES.includes(i.state)) },
+              { label: 'Ranking Cycle Time', value: selectedStats.ctP85 == null ? '–' : `${teamStats.filter(t => t.ctP85 != null).sort((a, b) => (a.ctP85 as number) - (b.ctP85 as number)).findIndex(t => t.team === selectedTeam) + 1}º`, sub: selectedStats.ctP85 == null ? 'sem Issue/User Story concluída' : `P85 de ${selectedStats.ctP85} dias`, items: selectedTeamItems.filter(entraNoCT) },
+              { label: 'Ranking Qualidade', value: `${[...teamStats].sort((a, b) => a.bugRate - b.bugRate).findIndex(t => t.team === selectedTeam) + 1}º`, sub: `${selectedStats.bugRate}% bugs/issues`, items: selectedTeamItems.filter(i => BUG_TYPES.includes(i.type) || ISSUE_TYPES.includes(i.type)) },
+              { label: 'Membros Ativos', value: `${selectedStats.members}`, sub: `${(selectedStats.throughput / (selectedStats.members || 1)).toFixed(1)} entregas/pessoa`, items: selectedTeamItems },
             ].map((card, i) => (
-              <div key={i} className="bg-ds-navy p-4 rounded-lg border border-ds-border text-center">
+              <div
+                key={i}
+                className="bg-ds-navy p-4 rounded-lg border border-ds-border text-center cursor-pointer hover:border-ds-green transition-colors"
+                onClick={() => setModalData({ title: `${card.label} — ${selectedTeam}`, items: card.items, color: '#47C5FB' })}
+              >
                 <p className="text-ds-text text-xs">{card.label}</p>
                 <p className="text-2xl font-bold text-ds-green">{card.value}</p>
                 <p className="text-ds-text text-xs mt-1">{card.sub}</p>
@@ -407,18 +508,23 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
           {/* Metrics comparison */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
             {[
-              { label: 'Throughput', team: selectedStats.throughput, global: globalAvg.throughput, unit: '' },
-              { label: 'Cycle Time', team: selectedStats.avgCycleTime, global: globalAvg.avgCT, unit: 'dias', inverse: true },
-              { label: 'Lead Time', team: selectedStats.avgLeadTime, global: 0, unit: 'dias' },
-              { label: 'Conclusão', team: selectedStats.completionRate, global: globalAvg.completionRate, unit: '%' },
-              { label: 'Bugs/Issues', team: selectedStats.bugRate, global: globalAvg.bugRate, unit: '%', inverse: true },
-              { label: 'Total Itens', team: selectedStats.total, global: 0, unit: '' },
+              { label: 'Throughput', team: selectedStats.throughput, global: globalAvg.throughput, unit: '', items: selectedTeamItems.filter(i => COMPLETED_STATES.includes(i.state)) },
+              { label: 'Cycle Time P85', team: selectedStats.ctP85 ?? '–', global: globalAvg.ctP85 ?? 0, unit: 'dias', inverse: true, items: selectedTeamItems.filter(entraNoCT) },
+              { label: 'Lead Time', team: selectedStats.avgLeadTime, global: 0, unit: 'dias', items: selectedTeamItems.filter(i => COMPLETED_STATES.includes(i.state) && i.leadTime != null) },
+              { label: 'Conclusão', team: selectedStats.completionRate, global: globalAvg.completionRate, unit: '%', items: selectedTeamItems.filter(i => COMPLETED_STATES.includes(i.state)) },
+              { label: 'Bugs/Issues', team: selectedStats.bugRate, global: globalAvg.bugRate, unit: '%', inverse: true, items: selectedTeamItems.filter(i => BUG_TYPES.includes(i.type) || ISSUE_TYPES.includes(i.type)) },
+              { label: 'Total Itens', team: selectedStats.total, global: 0, unit: '', items: selectedTeamItems },
             ].map((m, i) => {
-              const isGood = m.inverse ? m.team < m.global : m.team > m.global;
+              const isGood = typeof m.team === 'number' && (m.inverse ? m.team < m.global : m.team > m.global);
+              const comCor = m.global > 0 && typeof m.team === 'number';
               return (
-                <div key={i} className="bg-ds-navy p-3 rounded-lg border border-ds-border text-center">
+                <div
+                  key={i}
+                  className="bg-ds-navy p-3 rounded-lg border border-ds-border text-center cursor-pointer hover:border-ds-green transition-colors"
+                  onClick={() => setModalData({ title: `${m.label} — ${selectedTeam}`, items: m.items, color: '#47C5FB' })}
+                >
                   <p className="text-ds-text text-xs">{m.label}</p>
-                  <p className={`text-xl font-bold ${m.global > 0 ? (isGood ? 'text-green-400' : 'text-red-400') : 'text-ds-light-text'}`}>
+                  <p className={`text-xl font-bold ${comCor ? (isGood ? 'text-green-400' : 'text-red-400') : 'text-ds-light-text'}`}>
                     {m.team} <span className="text-xs font-normal">{m.unit}</span>
                   </p>
                   {m.global > 0 && (
@@ -450,7 +556,10 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Predictability */}
             {predictability && (
-              <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
+              <div
+                className="bg-ds-navy p-4 rounded-lg border border-ds-border cursor-pointer hover:border-ds-green transition-colors"
+                onClick={() => setModalData({ title: `Previsibilidade — ${selectedTeam}`, items: selectedTeamItems.filter(i => COMPLETED_STATES.includes(i.state) && i.cycleTime != null), color: '#47C5FB' })}
+              >
                 <h3 className="text-ds-light-text font-bold text-lg mb-4">🎯 Previsibilidade do Time</h3>
                 <ChartInfoLamp info="Mede o quão previsível é o time com base no coeficiente de variação (CV) do cycle time. CV < 30% = ótimo, 30-50% = razoável, >50% = imprevisível." />
                 <div className="flex items-center gap-6">
@@ -490,18 +599,42 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
             {/* Score Trend */}
             {scoreTrend.length > 0 && (
               <div className="bg-ds-navy p-4 rounded-lg border border-ds-border">
-                <h3 className="text-ds-light-text font-bold text-lg mb-4">📈 Tendência do Score (12 semanas)</h3>
-                <ChartInfoLamp info="Evolução semanal do Score e throughput do time nas últimas 12 semanas. Mostra se o time está melhorando ou piorando." />
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <h3 className="text-ds-light-text font-bold text-lg">📈 Tendência do Score (últimos 12 períodos)</h3>
+                  <div className="flex gap-1">
+                    {PERIOD_GROUP_MODE_OPTIONS.map(opt => (
+                      <button
+                        key={opt.value}
+                        onClick={() => setScoreGroupMode(opt.value)}
+                        className={`px-3 py-1.5 text-xs rounded-md font-medium transition-colors ${scoreGroupMode === opt.value ? 'bg-ds-green text-ds-dark-blue' : 'bg-ds-muted/20 text-ds-text hover:bg-ds-muted/40'}`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <ChartInfoLamp info="Evolução do Score e throughput do time nos últimos 12 períodos. Mostra se o time está melhorando ou piorando." />
                 <ResponsiveContainer width="100%" height={220}>
                   <LineChart data={scoreTrend}>
                     <CartesianGrid strokeDasharray="3 3" stroke={CHART_COLORS.grid} />
                     <XAxis dataKey="week" stroke={CHART_COLORS.text} tick={{ fontSize: 10 }} />
                     <YAxis stroke={CHART_COLORS.text} domain={[0, 100]} />
                     <Tooltip contentStyle={{ backgroundColor: '#0a192f', border: '1px solid #64ffda', borderRadius: '8px', color: '#e6f1ff', padding: '10px 14px' }} labelStyle={{ color: '#64ffda', fontWeight: 'bold' }} itemStyle={{ color: '#e6f1ff' }}
-                      formatter={(value: number, name: string) => [name === 'score' ? `${value} pts` : name === 'throughput' ? `${value} itens` : `${value}d`, name === 'score' ? 'Score' : name === 'throughput' ? 'Throughput' : 'CT Médio']} />
+                      formatter={(value: number, name: string) => [name === 'score' ? `${value} pts` : name === 'throughput' ? `${value} itens` : `${value}d`, name === 'score' ? 'Score' : name === 'throughput' ? 'Throughput' : 'CT P85']} />
                     <Legend />
                     <Line type="monotone" dataKey="score" name="Score" stroke="#64FFDA" strokeWidth={2} dot={{ r: 3 }} />
-                    <Line type="monotone" dataKey="throughput" name="Throughput" stroke="#47C5FB" strokeWidth={1.5} dot={{ r: 2 }} />
+                    <Line
+                      type="monotone"
+                      dataKey="throughput"
+                      name="Throughput"
+                      stroke="#47C5FB"
+                      strokeWidth={1.5}
+                      dot={{ r: 2, cursor: 'pointer', onClick: (e: any) => {
+                        const point = e?.payload;
+                        if (!point) return;
+                        setModalData({ title: `Entregas — ${point.week}`, items: point.items || [], color: '#47C5FB' });
+                      } }}
+                    />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -530,8 +663,10 @@ const TeamInsightsDashboard: React.FC<TeamInsightsDashboardProps> = ({ data }) =
             <p className="text-ds-text text-sm leading-relaxed">
               O time <strong className="text-ds-green">{selectedTeam}</strong> entregou <strong>{selectedStats.completed}</strong> itens
               de um total de <strong>{selectedStats.total}</strong> no período, com uma taxa de conclusão de <strong>{selectedStats.completionRate}%</strong>.
-              O Cycle Time médio é de <strong>{selectedStats.avgCycleTime} dias</strong>
-              {selectedStats.avgCycleTime < globalAvg.avgCT ? ` (${Math.round(((globalAvg.avgCT - selectedStats.avgCycleTime) / globalAvg.avgCT) * 100)}% melhor que a média)` : selectedStats.avgCycleTime > globalAvg.avgCT ? ` (${Math.round(((selectedStats.avgCycleTime - globalAvg.avgCT) / globalAvg.avgCT) * 100)}% acima da média)` : ' (na média global)'}.
+              {selectedStats.ctP85 == null || globalAvg.ctP85 == null
+                ? <>Sem Issue ou User Story concluída no período para medir o Cycle Time.</>
+                : <>O Cycle Time P85 é de <strong>{selectedStats.ctP85} dias</strong>
+                    {selectedStats.ctP85 < globalAvg.ctP85 ? ` (${Math.round(((globalAvg.ctP85 - selectedStats.ctP85) / globalAvg.ctP85) * 100)}% melhor que a média dos times)` : selectedStats.ctP85 > globalAvg.ctP85 ? ` (${Math.round(((selectedStats.ctP85 - globalAvg.ctP85) / globalAvg.ctP85) * 100)}% acima da média dos times)` : ' (na média dos times)'}.</>}
               A taxa de bugs/issues é de <strong>{selectedStats.bugRate}%</strong> 
               {selectedStats.bugRate < globalAvg.bugRate ? ' (abaixo da média — boa qualidade)' : ' (acima da média — atenção)'}.
               O time possui <strong>{selectedStats.members} membros ativos</strong>, com uma velocidade individual de <strong>{(selectedStats.throughput / (selectedStats.members || 1)).toFixed(1)} entregas/pessoa</strong>.

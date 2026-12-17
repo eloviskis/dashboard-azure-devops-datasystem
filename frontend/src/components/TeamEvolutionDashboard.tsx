@@ -7,10 +7,13 @@ import {
 import { startOfWeek, subWeeks, isWithinInterval, format, getDay } from 'date-fns';
 import { ptBR } from 'date-fns/locale/pt-BR';
 import { WorkItem } from '../types';
-import { COMPLETED_STATES, IN_PROGRESS_STATES } from '../utils/metrics';
+import { COMPLETED_STATES, IN_PROGRESS_STATES, estaImpedido, p85, semBacklogNew } from '../utils/metrics';
+import { exportItemsXlsx, getWorkItemColumns } from '../utils/exportXlsx';
+import ArcGauge from './ArcGauge';
 
 interface TeamEvolutionDashboardProps {
   data: WorkItem[];
+  ignorarNew?: boolean; // "Ignorar backlog (New)" da mini-barra: vale nas semanas (Lead Time, WIP, gargalo), não no arco de Features
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -24,12 +27,6 @@ function countWorkingDays(from: Date, to: Date): number {
     d.setDate(d.getDate() + 1);
   }
   return Math.max(1, count);
-}
-
-function percentile(sorted: number[], p: number): number {
-  if (sorted.length === 0) return 0;
-  const idx = Math.min(Math.ceil(sorted.length * p) - 1, sorted.length - 1);
-  return Math.round(sorted[Math.max(0, idx)] * 10) / 10;
 }
 
 type TrendDir = 'up' | 'down' | 'same';
@@ -144,7 +141,7 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
                 <div className="flex flex-wrap gap-2 mt-1">
                   {item.assignedTo && <span className="text-ds-muted text-xs">&#x1F464; {item.assignedTo}</span>}
                   {item.state && <span className="text-ds-muted text-xs">&#x25CF; {item.state}</span>}
-                  {item.cycleTime != null && Number(item.cycleTime) > 0 && <span className="text-ds-muted text-xs">&#x23F1; {item.cycleTime}d CT</span>}
+                  {item.cycleTime != null && <span className="text-ds-muted text-xs">&#x23F1; {item.cycleTime}d CT</span>}
                   {item.priority && <span className="text-ds-muted text-xs">P{item.priority}</span>}
                 </div>
               </div>
@@ -159,7 +156,7 @@ const ItemListModal: React.FC<{ data: ModalData | null; onClose: () => void }> =
 
 // ── main component ───────────────────────────────────────────────────────────
 
-const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data }) => {
+const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data, ignorarNew }) => {
   const teams = useMemo(() => {
     const s = new Set<string>();
     data.forEach(item => { if (item.team) s.add(item.team); });
@@ -175,7 +172,7 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
     return Array.from(s).sort();
   }, [data, effectiveTeam]);
 
-  const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
+  const [selectedTypes, setSelectedTypes] = useState<string[]>(['Bug', 'Eventuality', 'User Story', 'Melhoria', 'Issue']);
 
   const toggleType = (t: string) =>
     setSelectedTypes(prev => prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]);
@@ -201,11 +198,11 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
   }, []);
 
   const teamItems = useMemo(
-    () => data.filter(item =>
+    () => (ignorarNew ? semBacklogNew(data) : data).filter(item =>
       item.team === effectiveTeam &&
       (selectedTypes.length === 0 || selectedTypes.includes(item.type || ''))
     ),
-    [data, effectiveTeam, selectedTypes],
+    [data, ignorarNew, effectiveTeam, selectedTypes],
   );
 
   const stats = useMemo(() => {
@@ -223,14 +220,15 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
       const throughput = completed.length;
 
       // ── cycle time ─────────────────────────────────────────────────────
+      // 0 dia é válido (concluído em menos de um dia); sem item com cycle time = null, não 0.
       const ctSorted = completed
-        .map(i => Number(i.cycleTime) || 0)
-        .filter(v => v > 0)
+        .filter(i => i.cycleTime != null)
+        .map(i => Number(i.cycleTime))
         .sort((a, b) => a - b);
       const avgCT = ctSorted.length
         ? Math.round((ctSorted.reduce((a, b) => a + b, 0) / ctSorted.length) * 10) / 10
-        : 0;
-      const p85CT = percentile(ctSorted, 0.85);
+        : null;
+      const p85CT = p85(ctSorted);
 
       // ── lead time ──────────────────────────────────────────────────────
       const ltValues = completed
@@ -260,15 +258,13 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
       const wip = wipItemsList.length;
 
       // ── impedimentos ───────────────────────────────────────────────────
+      // Semana atual: a regra da aba Impedimentos (campo Impedimento ou tag, só item aberto). Semanas passadas: o
+      // marcado (campo, tag ou estado Impedido) que se moveu na semana — o Azure não guarda quando saiu do impedimento.
       const impedimentosList = teamItems.filter(item => {
-        const tags = Array.isArray(item.tags)
-          ? item.tags as string[]
-          : item.tags ? String(item.tags).split(';').map(t => t.trim()) : [];
-        const flagged =
-          item.state.toLowerCase().includes('impedi') ||
-          tags.some(t => t.toUpperCase().includes('IMPEDIMENTO'));
+        if (week.isCurrent) return estaImpedido(item) || (item.state.toLowerCase().includes('impedi') && !COMPLETED_STATES.includes(item.state));
+        const flagged = item.state.toLowerCase().includes('impedi') || item.impedimento === true
+          || /IMPEDIMENTO/i.test([item.tags ?? []].flat().join(';'));
         if (!flagged) return false;
-        if (week.isCurrent) return !COMPLETED_STATES.includes(item.state);
         const d = item.changedDate ? new Date(item.changedDate as string) : null;
         return d && !isNaN(d.getTime()) && isWithinInterval(d, { start: week.start, end: week.end });
       });
@@ -290,7 +286,13 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
       });
       const criticalDone = criticalDoneItems.length;
 
-      // ── taxa de retrabalho ─────────────────────────────────────────────
+      // ── Finished / Resolved (quebra do Throughput por status específico — já contados nele) ──
+      const finishedItems = completed.filter(i => i.state === 'Finished');
+      const finishedCount = finishedItems.length;
+      const resolvedItems = completed.filter(i => i.state === 'Resolved');
+      const resolvedCount = resolvedItems.length;
+
+      // ── reincidência (campo Reincidência > 0; não é o Índice de Retrabalho do Painel, que conta bugs internos) ──
       const reworkItems = completed.filter(i => {
         const r = Number(i.reincidencia);
         return !isNaN(r) && r > 0;
@@ -339,19 +341,22 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
         wip, impedimentos,
         typesSorted, criticalDone, reworkPct, reworkCount,
         topStatuses, projectedThroughput,
+        finishedCount, resolvedCount,
         completedItems: completed,
         wipItemsList,
         impedimentosList,
         criticalDoneItems,
         reworkItems,
         statusItemsMap,
+        finishedItems,
+        resolvedItems,
       };
     });
   }, [teamItems, weeks]);
 
   // fallback CT = avg of past 3 weeks (for projection label)
   const fallbackCT = useMemo(() => {
-    const vals = stats.slice(0, 3).map(s => s.avgCT).filter(v => v > 0);
+    const vals = stats.slice(0, 3).map(s => s.avgCT).filter((v): v is number => v != null);
     return vals.length
       ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10
       : null;
@@ -362,13 +367,51 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
   const chartData = stats.map(s => ({
     name: s.shortLabel,
     throughput: s.throughput,
-    ct: s.avgCT || null,
+    ct: s.avgCT,
     lt: s.avgLT || null,
     wip: s.wip,
   }));
 
+  // Arco e barra por Feature: o que falta entregar abaixo das Features abertas do time. Conta os filhos de qualquer
+  // time e tipo, sem Removed (o filtro de tipos da tabela não vale aqui). Feature aberta com tudo entregue ou sem item
+  // abaixo fica fora do arco, senão o "% entregue" sai inflado por Feature esquecida aberta; ela aparece só na nota.
+  // "Atrasado" segue o Gantt: algum item que falta já passou da Target Date.
+  const features = useMemo(() => {
+    const abertas = data.filter(i => i.team === effectiveTeam && i.type === 'Feature'
+      && !COMPLETED_STATES.includes(i.state) && i.state !== 'Removed');
+    const filhos = new Map<number, WorkItem[]>(abertas.map(f => [f.workItemId, []]));
+    data.forEach(i => {
+      if (i.parentId != null && i.type !== 'Feature' && i.type !== 'Epic' && i.state !== 'Removed') filhos.get(i.parentId)?.push(i);
+    });
+    const agora = Date.now();
+    const linhas = abertas.map(feature => {
+      const itens = filhos.get(feature.workItemId) ?? [];
+      const faltam = itens.filter(i => !COMPLETED_STATES.includes(i.state));
+      return { feature, itens, faltam, atrasado: faltam.some(i => !!i.targetDate && new Date(i.targetDate).getTime() < agora) };
+    });
+    const emAndamento = linhas.filter(l => l.faltam.length > 0).sort((a, b) => b.faltam.length - a.faltam.length);
+    return {
+      emAndamento,
+      entregues: linhas.filter(l => l.itens.length > 0 && l.faltam.length === 0).map(l => l.feature),
+      semItens: linhas.filter(l => l.itens.length === 0).map(l => l.feature),
+      total: emAndamento.reduce((s, l) => s + l.itens.length, 0),
+      faltam: emAndamento.flatMap(l => l.faltam),
+    };
+  }, [data, effectiveTeam]);
+
   const [modalData, setModalData] = useState<ModalData | null>(null);
   const openModal = (title: string, items: WorkItem[]) => { if (items.length > 0) setModalData({ title, items }); };
+
+  const [exportingXlsx, setExportingXlsx] = useState(false);
+  const handleExportXlsx = async () => {
+    if (teamItems.length === 0) return;
+    setExportingXlsx(true);
+    try {
+      await exportItemsXlsx(teamItems, getWorkItemColumns(), `TeamEvolution_${effectiveTeam}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
 
   if (!effectiveTeam) {
     return (
@@ -402,7 +445,7 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
             <label className="text-ds-text text-sm font-semibold">👥 Time:</label>
             <select
               value={effectiveTeam}
-              onChange={e => { setSelectedTeam(e.target.value); setSelectedTypes([]); }}
+              onChange={e => setSelectedTeam(e.target.value)}
               className="bg-ds-navy border border-ds-border text-ds-light-text rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-ds-green"
             >
               {teams.map(t => <option key={t} value={t}>{t}</option>)}
@@ -416,8 +459,83 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
               onClear={() => setSelectedTypes([])}
             />
           )}
+          <button
+            onClick={handleExportXlsx}
+            disabled={exportingXlsx || teamItems.length === 0}
+            className="px-3 py-2 text-xs rounded-md font-medium bg-ds-green text-ds-dark-blue hover:bg-ds-green/80 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            title="Exporta os itens do time selecionado para .xlsx"
+          >
+            {exportingXlsx ? 'Exportando…' : `📥 .xlsx (${teamItems.length})`}
+          </button>
         </div>
       </div>
+
+      {/* Features abertas: arco + barra por Feature ─────────────────────── */}
+      {(features.emAndamento.length > 0 || features.entregues.length > 0 || features.semItens.length > 0) && (
+        <div className="bg-ds-navy rounded-lg border border-ds-border p-4">
+          <p className="text-ds-light-text font-bold text-sm">🎯 Features abertas do {effectiveTeam}: o que falta entregar</p>
+          <p className="text-[11px] text-ds-text mb-3">
+            Itens abaixo de cada Feature, de qualquer time e tipo, sem os Removed (o filtro de tipos da tabela não vale aqui).
+            Fica laranja, com "atrasado", quando algum item que falta já passou da Target Date. Clique para ver o que falta.
+          </p>
+          <div className="flex flex-col lg:flex-row gap-6 items-start">
+            {features.total > 0 && (
+              <ArcGauge
+                titulo="Features em andamento"
+                total={features.total}
+                feitos={features.total - features.faltam.length}
+                atrasado={features.emAndamento.some(l => l.atrasado)}
+                detalhe={`${features.emAndamento.length} ${features.emAndamento.length === 1 ? 'Feature' : 'Features'} com itens a entregar`}
+                onClick={() => openModal(`Faltam entregar — Features abertas do ${effectiveTeam}`, features.faltam)}
+              />
+            )}
+            <div className="flex-1 min-w-0 w-full">
+              <ul className="space-y-1 max-h-72 overflow-y-auto pr-1">
+                {features.emAndamento.map(l => {
+                  const pct = Math.round(((l.itens.length - l.faltam.length) / l.itens.length) * 100);
+                  return (
+                    <li key={l.feature.workItemId}>
+                      <button
+                        type="button"
+                        onClick={() => openModal(`Faltam — #${l.feature.workItemId} ${l.feature.title}`, l.faltam)}
+                        className="w-full text-left rounded px-2 py-1 hover:bg-ds-muted/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-ds-cyan"
+                        aria-label={`Feature ${l.feature.title}: faltam ${l.faltam.length} de ${l.itens.length}, ${pct}% entregue${l.atrasado ? ', atrasado' : ''}`}
+                      >
+                        <span className="flex items-baseline gap-2 text-xs">
+                          <span className="text-ds-light-text truncate flex-1" title={l.feature.title}>#{l.feature.workItemId} {l.feature.title}</span>
+                          {l.atrasado && <span className="font-bold shrink-0" style={{ color: '#E5792A' }}>⚠ atrasado</span>}
+                          <span className="text-ds-text shrink-0">faltam <strong className="text-ds-light-text">{l.faltam.length}</strong> de {l.itens.length}</span>
+                        </span>
+                        <span className="block h-1.5 rounded-full mt-1" style={{ background: 'rgba(216, 235, 245, 0.15)' }}>
+                          <span className="block h-1.5 rounded-full" style={{ width: `${pct}%`, background: l.atrasado ? '#E5792A' : '#00B3A4' }} />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {(features.entregues.length > 0 || features.semItens.length > 0) && (
+                <p className="text-[11px] text-ds-text mt-2">
+                  Fora do arco:{' '}
+                  {features.entregues.length > 0 && (
+                    <button type="button" className="underline hover:text-ds-light-text"
+                      onClick={() => openModal(`Features abertas com tudo entregue — ${effectiveTeam}`, features.entregues)}>
+                      {features.entregues.length} com tudo entregue (falta fechar a Feature no Azure)
+                    </button>
+                  )}
+                  {features.entregues.length > 0 && features.semItens.length > 0 && ' · '}
+                  {features.semItens.length > 0 && (
+                    <button type="button" className="underline hover:text-ds-light-text"
+                      onClick={() => openModal(`Features abertas sem nenhum item abaixo — ${effectiveTeam}`, features.semItens)}>
+                      {features.semItens.length} sem nenhum item abaixo
+                    </button>
+                  )}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Tabela principal ───────────────────────────────────────────────── */}
       <div className="bg-ds-navy rounded-lg border border-ds-border overflow-hidden">
@@ -472,6 +590,44 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
                 </td>
               </tr>
 
+              {/* Finalizados (Finished) */}
+              <tr className="hover:bg-ds-dark-blue/40">
+                <td className="px-4 py-3">
+                  <div className="text-ds-light-text font-medium">📗 Finalizados (Finished)</div>
+                  <div className="text-ds-muted text-xs">itens com status Finished — já incluídos no Throughput</div>
+                </td>
+                {stats.map((s, i) => {
+                  const prev = i > 0 ? stats[i - 1].finishedCount : null;
+                  return (
+                    <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.finishedCount > 0 ? 'cursor-pointer hover:bg-ds-green/10' : ''}`}
+                      onClick={() => s.finishedCount > 0 && openModal(`📗 Finalizados (Finished) — ${s.label}`, s.finishedItems)}>
+                      <span className="text-ds-light-text font-bold text-2xl">{s.finishedCount}</span>
+                      {prev !== null && <TrendIcon curr={s.finishedCount} prev={prev} higherIsBetter />}
+                    </td>
+                  );
+                })}
+                <td className="text-center px-4 py-3 text-ds-muted text-sm">—</td>
+              </tr>
+
+              {/* Resolvidos (Resolved) */}
+              <tr className="hover:bg-ds-dark-blue/40">
+                <td className="px-4 py-3">
+                  <div className="text-ds-light-text font-medium">📘 Resolvidos (Resolved)</div>
+                  <div className="text-ds-muted text-xs">itens com status Resolved — já incluídos no Throughput</div>
+                </td>
+                {stats.map((s, i) => {
+                  const prev = i > 0 ? stats[i - 1].resolvedCount : null;
+                  return (
+                    <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.resolvedCount > 0 ? 'cursor-pointer hover:bg-ds-green/10' : ''}`}
+                      onClick={() => s.resolvedCount > 0 && openModal(`📘 Resolvidos (Resolved) — ${s.label}`, s.resolvedItems)}>
+                      <span className="text-ds-light-text font-bold text-2xl">{s.resolvedCount}</span>
+                      {prev !== null && <TrendIcon curr={s.resolvedCount} prev={prev} higherIsBetter />}
+                    </td>
+                  );
+                })}
+                <td className="text-center px-4 py-3 text-ds-muted text-sm">—</td>
+              </tr>
+
               {/* Cycle Time médio */}
               <tr className="hover:bg-ds-dark-blue/40">
                 <td className="px-4 py-3">
@@ -481,9 +637,9 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
                 {stats.map((s, i) => {
                   const prev = i > 0 ? stats[i - 1].avgCT : null;
                   return (
-                    <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.avgCT > 0 ? 'cursor-pointer hover:bg-blue-500/5' : ''}`}
-                      onClick={() => s.avgCT > 0 && openModal(`⏱️ Cycle Time — ${s.label}`, s.completedItems.filter(x => (Number(x.cycleTime) || 0) > 0))}>
-                      {s.avgCT > 0
+                    <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.avgCT != null ? 'cursor-pointer hover:bg-blue-500/5' : ''}`}
+                      onClick={() => s.avgCT != null && openModal(`⏱️ Cycle Time — ${s.label}`, s.completedItems.filter(x => x.cycleTime != null))}>
+                      {s.avgCT != null
                         ? <><span className="text-ds-light-text font-bold text-2xl">{s.avgCT}</span><span className="text-ds-muted text-xs ml-0.5">d</span>
                             {prev !== null && prev > 0 && <TrendIcon curr={s.avgCT} prev={prev} higherIsBetter={false} />}</>
                         : <span className="text-ds-muted">—</span>}
@@ -491,9 +647,9 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
                   );
                 })}
                 <td className="text-center px-4 py-3 text-ds-muted text-sm">
-                  {currentWeek.avgCT > 0
+                  {currentWeek.avgCT != null
                     ? <>{currentWeek.avgCT}<span className="text-xs ml-0.5">d</span></>
-                    : fallbackCT
+                    : fallbackCT != null
                       ? <span className="text-ds-muted text-xs">~{fallbackCT}d <span className="text-[10px]">(média 3 sem.)</span></span>
                       : '—'}
                 </td>
@@ -508,9 +664,9 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
                 {stats.map((s, i) => {
                   const prev = i > 0 ? stats[i - 1].p85CT : null;
                   return (
-                    <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.p85CT > 0 ? 'cursor-pointer hover:bg-blue-500/5' : ''}`}
-                      onClick={() => s.p85CT > 0 && openModal(`📊 P85 CT — ${s.label}`, s.completedItems.filter(x => (Number(x.cycleTime) || 0) > 0))}>
-                      {s.p85CT > 0
+                    <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.p85CT != null ? 'cursor-pointer hover:bg-blue-500/5' : ''}`}
+                      onClick={() => s.p85CT != null && openModal(`📊 P85 CT — ${s.label}`, s.completedItems.filter(x => x.cycleTime != null))}>
+                      {s.p85CT != null
                         ? <><span className="text-ds-light-text font-bold text-2xl">{s.p85CT}</span><span className="text-ds-muted text-xs ml-0.5">d</span>
                             {prev !== null && prev > 0 && <TrendIcon curr={s.p85CT} prev={prev} higherIsBetter={false} />}</>
                         : <span className="text-ds-muted">—</span>}
@@ -518,7 +674,7 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
                   );
                 })}
                 <td className="text-center px-4 py-3 text-ds-muted text-sm">
-                  {currentWeek.p85CT > 0 ? <>{currentWeek.p85CT}<span className="text-xs ml-0.5">d</span></> : '—'}
+                  {currentWeek.p85CT != null ? <>{currentWeek.p85CT}<span className="text-xs ml-0.5">d</span></> : '—'}
                 </td>
               </tr>
 
@@ -570,7 +726,7 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
               <tr className="hover:bg-ds-dark-blue/40">
                 <td className="px-4 py-3">
                   <div className="text-ds-light-text font-medium">🚧 Impedimentos</div>
-                  <div className="text-ds-muted text-xs">itens bloqueados</div>
+                  <div className="text-ds-muted text-xs">campo Impedimento ou tag [IMPEDIMENTO]</div>
                 </td>
                 {stats.map((s, i) => (
                   <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.impedimentos > 0 ? 'cursor-pointer hover:bg-red-500/5' : ''}`}
@@ -642,17 +798,17 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
                 <td className="text-center px-4 py-3 text-ds-muted text-sm">—</td>
               </tr>
 
-              {/* Retrabalho */}
+              {/* Reincidência */}
               <tr className="hover:bg-ds-dark-blue/40">
                 <td className="px-4 py-3">
-                  <div className="text-ds-light-text font-medium">🔁 Retrabalho</div>
+                  <div className="text-ds-light-text font-medium">🔁 Reincidência</div>
                   <div className="text-ds-muted text-xs">% de entregas com reincidência</div>
                 </td>
                 {stats.map((s, i) => {
                   const prev = i > 0 ? stats[i - 1].reworkPct : null;
                   return (
                     <td key={i} className={`text-center px-4 py-3 ${s.isCurrent ? cwCls : ''} ${s.reworkCount > 0 ? 'cursor-pointer hover:bg-red-500/5' : ''}`}
-                      onClick={() => s.reworkCount > 0 && openModal(`🔁 Retrabalho — ${s.label}`, s.reworkItems)}>
+                      onClick={() => s.reworkCount > 0 && openModal(`🔁 Reincidência — ${s.label}`, s.reworkItems)}>
                       {s.throughput > 0
                         ? <><span className={`font-bold text-2xl ${reworkColor(s.reworkPct)}`}>{s.reworkPct}%</span>
                             {prev !== null && <TrendIcon curr={s.reworkPct} prev={prev} higherIsBetter={false} />}</>
@@ -806,7 +962,8 @@ const TeamEvolutionDashboard: React.FC<TeamEvolutionDashboardProps> = ({ data })
         <strong className="text-ds-text">Lead Time</strong> = dias do pedido até a entrega (inclui fila) ·{' '}
         <strong className="text-ds-text">WIP</strong> de semanas passadas é aproximado via última movimentação (changedDate) ·{' '}
         <strong className="text-ds-text">Projeção</strong> = ritmo atual ÷ dias úteis decorridos × 5 dias úteis ·{' '}
-        <strong className="text-ds-text">Retrabalho</strong> = itens com campo reincidência {'>'} 0 ·{' '}
+        <strong className="text-ds-text">Reincidência</strong> = entregas com o campo Reincidência {'>'} 0 (o Índice de Retrabalho do Painel por Time é outra coisa: bugs internos abertos) ·{' '}
+        <strong className="text-ds-text">P85</strong> = 85% das entregas levaram até esse número de dias desde o início do Doing, a regra do Painel ·{' '}
         <strong className="text-ds-text">Gargalo</strong> calculado via tempo registrado em cada status (timeInStatusDays).
       </div>
     </div>

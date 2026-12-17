@@ -5,9 +5,12 @@ import {
   Cell, LabelList
 } from 'recharts';
 import { format, subMonths, startOfMonth, endOfMonth, isWithinInterval, eachMonthOfInterval, parseISO } from 'date-fns';
+import { getPeriodBuckets, PeriodGroupMode, PERIOD_GROUP_MODE_OPTIONS } from '../utils/periodGrouping';
 import { ptBR } from 'date-fns/locale';
 import { WorkItem } from '../types';
 import ChartInfoLamp from './ChartInfoLamp';
+import { exportItemsXlsx, ExportColumn } from '../utils/exportXlsx';
+import { COMPLETED_STATES, p85 } from '../utils/metrics';
 import { useAuth } from '../contexts/AuthContext';
 
 // ─── tipos ───────────────────────────────────────────────────────────────────
@@ -23,6 +26,13 @@ interface MemberConfig {
   admissionDate?: string;
   yearsAtCompany: number | null;
   avatarUrl?: string;
+  po?: string;
+  coordenador?: string;
+}
+
+// P.O. do time e coordenador da torre de cada pessoa, no momento (texto livre; vazio = não definido)
+interface LiderancaConfigMap {
+  [name: string]: { po?: string; coordenador?: string };
 }
 
 interface SeniorityConfigMap {
@@ -71,8 +81,6 @@ const PERSON_PALETTE = [
   '#64FFDA','#47C5FB','#F6E05E','#F56565','#B794F4','#FBB6CE',
   '#ED8936','#DD6B20','#38B2AC','#4299E1','#9F7AEA','#FC8181',
 ];
-
-const COMPLETED_STATES = ['Done','Concluído','Closed','Fechado','Finished','Resolved','Pronto'];
 
 // Faixas de anos de empresa para filtro
 const YEARS_RANGES = [
@@ -151,6 +159,8 @@ const ROLE_SETTINGS_KEY = 'role_config';
 const ACTIVE_SETTINGS_KEY = 'active_config';
 const ADMISSION_SETTINGS_KEY = 'admission_config';
 const AVATAR_SETTINGS_KEY = 'avatar_config';
+const LIDERANCA_SETTINGS_KEY = 'lideranca_config';
+const NAO_DEFINIDO = '__none__';
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 const loadLocalConfig = (): SeniorityConfigMap => {
@@ -211,7 +221,7 @@ const abbrev = (name: string) =>
   name.split(' ').filter(Boolean).map(p => p[0]).join('').toUpperCase().slice(0, 2);
 
 const fmtCT = (v: number | null | undefined) =>
-  v != null && v > 0 ? `${v.toFixed(1)}d` : '—';
+  v != null ? `${v.toFixed(1)}d` : '—';
 
 // ─── Tooltip customizado ────────────────────────────────────────────────────
 const CustomTooltip = ({ active, payload, label }: any) => {
@@ -233,7 +243,8 @@ interface ConfigModalProps {
   roleConfig: RoleConfigMap;
   admissionConfig: AdmissionConfigMap;
   avatarConfig: AvatarConfigMap;
-  onSave: (cfg: SeniorityConfigMap, roleCfg: RoleConfigMap, admissionCfg: AdmissionConfigMap, avatarCfg: AvatarConfigMap) => void;
+  liderancaConfig: LiderancaConfigMap;
+  onSave: (cfg: SeniorityConfigMap, roleCfg: RoleConfigMap, admissionCfg: AdmissionConfigMap, avatarCfg: AvatarConfigMap, liderancaCfg: LiderancaConfigMap) => void;
   onClose: () => void;
   token?: string;
   apiUrl?: string;
@@ -246,12 +257,21 @@ const ROLE_COLORS: Record<Role, string> = {
   'Outros': '#a0aec0',
 };
 
-const ConfigModal: React.FC<ConfigModalProps> = ({ members, config, roleConfig, admissionConfig, avatarConfig, onSave, onClose, token, apiUrl }) => {
+const ConfigModal: React.FC<ConfigModalProps> = ({ members, config, roleConfig, admissionConfig, avatarConfig, liderancaConfig, onSave, onClose, token, apiUrl }) => {
   const [local, setLocal] = useState<SeniorityConfigMap>({ ...config });
   const [localRole, setLocalRole] = useState<RoleConfigMap>({ ...roleConfig });
   const [localAdmission, setLocalAdmission] = useState<AdmissionConfigMap>({ ...admissionConfig });
   const [localAvatar, setLocalAvatar] = useState<AvatarConfigMap>({ ...avatarConfig });
+  const [localLideranca, setLocalLideranca] = useState<LiderancaConfigMap>({ ...liderancaConfig });
   const [importingAvatars, setImportingAvatars] = useState(false);
+  // Sugestões dos campos P.O./Coordenador: as pessoas da lista + nomes já usados (dá pra digitar outro nome)
+  const sugestoesLideranca = useMemo(() => [...new Set([
+    ...members,
+    ...Object.values(localLideranca).flatMap(l => [l.po, l.coordenador]).filter((n): n is string => !!n),
+  ])].sort((a, b) => a.localeCompare(b, 'pt-BR')), [members, localLideranca]);
+  const handleLiderancaChange = (name: string, campo: 'po' | 'coordenador', value: string) => {
+    setLocalLideranca(prev => ({ ...prev, [name]: { ...prev[name], [campo]: value } }));
+  };
 
   // Função para importar avatars do Azure DevOps
   const handleImportAzureAvatars = async () => {
@@ -322,7 +342,16 @@ const ConfigModal: React.FC<ConfigModalProps> = ({ members, config, roleConfig, 
     setLocalAvatar(prev => ({ ...prev, [name]: value }));
   };
 
-  const handleSave = () => { onSave(local, localRole, localAdmission, localAvatar); onClose(); };
+  const handleSave = () => {
+    // Guarda sem espaços nas pontas e sem entradas vazias (vazio = não definido)
+    const lideranca: LiderancaConfigMap = {};
+    for (const [name, l] of Object.entries(localLideranca)) {
+      const po = l.po?.trim(), coordenador = l.coordenador?.trim();
+      if (po || coordenador) lideranca[name] = { ...(po && { po }), ...(coordenador && { coordenador }) };
+    }
+    onSave(local, localRole, localAdmission, localAvatar, lideranca);
+    onClose();
+  };
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50" onClick={onClose}>
@@ -333,12 +362,15 @@ const ConfigModal: React.FC<ConfigModalProps> = ({ members, config, roleConfig, 
         <div className="flex items-center justify-between p-5 border-b border-ds-border">
           <div>
             <h2 className="text-white font-bold text-lg">⚙️ Classificar Equipe</h2>
-            <p className="text-ds-text text-xs mt-0.5">Defina senioridade e cargo de cada membro</p>
+            <p className="text-ds-text text-xs mt-0.5">Defina senioridade, cargo, P.O. e coordenador de cada membro</p>
           </div>
           <button onClick={onClose} className="text-ds-text hover:text-white text-2xl leading-none">×</button>
         </div>
 
         <div className="overflow-y-auto flex-1 p-4">
+          <datalist id="tc-lideranca-nomes">
+            {sugestoesLideranca.map(n => <option key={n} value={n} />)}
+          </datalist>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {members.map(name => {
               const current = local[name] ?? 'Pleno';
@@ -411,6 +443,28 @@ const ConfigModal: React.FC<ConfigModalProps> = ({ members, config, roleConfig, 
                           {formatYearsAtCompany(yearsAtCompany)}
                         </span>
                       )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 mt-1">
+                      <div>
+                        <label htmlFor={`po-${name}`} className="text-ds-text text-[10px]">🧭 P.O. do time</label>
+                        <input
+                          id={`po-${name}`}
+                          list="tc-lideranca-nomes"
+                          value={localLideranca[name]?.po ?? ''}
+                          onChange={e => handleLiderancaChange(name, 'po', e.target.value)}
+                          className="w-full bg-ds-navy border border-ds-border text-ds-light-text text-xs rounded-md px-2 py-1"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`coord-${name}`} className="text-ds-text text-[10px]">🏛️ Coordenador da torre</label>
+                        <input
+                          id={`coord-${name}`}
+                          list="tc-lideranca-nomes"
+                          value={localLideranca[name]?.coordenador ?? ''}
+                          onChange={e => handleLiderancaChange(name, 'coordenador', e.target.value)}
+                          className="w-full bg-ds-navy border border-ds-border text-ds-light-text text-xs rounded-md px-2 py-1"
+                        />
+                      </div>
                     </div>
                     <div className="mt-1">
                       <label htmlFor={`avatar-${name}`} className="text-ds-text text-[10px]">📷 URL da Foto</label>
@@ -491,6 +545,8 @@ interface ProfileModalData {
   yearsAtCompany: number | null;
   role: Role;
   seniority: Seniority;
+  po?: string;
+  coordenador?: string;
 }
 
 const ProfileModal: React.FC<{ data: ProfileModalData | null; onClose: () => void }> = ({ data, onClose }) => {
@@ -543,6 +599,13 @@ const ProfileModal: React.FC<{ data: ProfileModalData | null; onClose: () => voi
             {data.seniority}
           </span>
         </div>
+
+        {(data.po || data.coordenador) && (
+          <div className="text-sm text-ds-text mb-3 space-y-0.5">
+            {data.po && <p>🧭 P.O. do time: <span className="text-white font-medium">{data.po}</span></p>}
+            {data.coordenador && <p>🏛️ Coordenador da torre: <span className="text-white font-medium">{data.coordenador}</span></p>}
+          </div>
+        )}
 
         {/* Tempo de empresa */}
         {data.yearsAtCompany !== null && (
@@ -647,6 +710,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
   const [activeConfig, setActiveConfig] = useState<ActiveConfigMap>(loadActiveConfig);
   const [admissionConfig, setAdmissionConfig] = useState<AdmissionConfigMap>(loadAdmissionConfig);
   const [avatarConfig, setAvatarConfig] = useState<AvatarConfigMap>(loadAvatarConfig);
+  const [liderancaConfig, setLiderancaConfig] = useState<LiderancaConfigMap>({});
   const [configMeta, setConfigMeta] = useState<{ updatedBy?: string; updatedAt?: string } | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
   const [configSaving, setConfigSaving] = useState(false);
@@ -655,6 +719,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
   const [selectedSeniority, setSelectedSeniority] = useState<string>('__all__');
   const [selectedRole, setSelectedRole] = useState<string>('__all__');
   const [selectedYearsRange, setSelectedYearsRange] = useState<string>('__all__');
+  const [selectedPo, setSelectedPo] = useState<string>('__all__');
+  const [selectedCoord, setSelectedCoord] = useState<string>('__all__');
   const [showOnlyActive, setShowOnlyActive] = useState<boolean>(false);
   const [historyMonths, setHistoryMonths] = useState<number>(6);
   const [customStart, setCustomStart] = useState<string>(
@@ -666,6 +732,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
   const [activePersons, setActivePersons] = useState<Set<string>>(new Set());
   const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
   const [modalData, setModalData] = useState<ModalData | null>(null);
+  const [trendGroupMode, setTrendGroupMode] = useState<PeriodGroupMode>('monthly');
   const [profileModalData, setProfileModalData] = useState<ProfileModalData | null>(null);
   const [filterBarCollapsed, setFilterBarCollapsed] = useState(false);
 
@@ -674,13 +741,18 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
     const fetchConfig = async () => {
       try {
         const headers = { 'Authorization': `Bearer ${token}` };
-        const [senRes, roleRes, activeRes, admissionRes, avatarRes] = await Promise.all([
+        const [senRes, roleRes, activeRes, admissionRes, avatarRes, liderancaRes] = await Promise.all([
           fetch(`${API_URL}/api/settings/${SETTINGS_KEY}`, { headers }),
           fetch(`${API_URL}/api/settings/${ROLE_SETTINGS_KEY}`, { headers }),
           fetch(`${API_URL}/api/settings/${ACTIVE_SETTINGS_KEY}`, { headers }),
           fetch(`${API_URL}/api/settings/${ADMISSION_SETTINGS_KEY}`, { headers }),
           fetch(`${API_URL}/api/settings/${AVATAR_SETTINGS_KEY}`, { headers }),
+          fetch(`${API_URL}/api/settings/${LIDERANCA_SETTINGS_KEY}`, { headers }),
         ]);
+        if (liderancaRes.ok) {
+          const d = await liderancaRes.json();
+          if (d.value) setLiderancaConfig(d.value);
+        }
         if (senRes.ok) {
           const d = await senRes.json();
           if (d.value) {
@@ -734,7 +806,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
   );
 
   // ── salvar config (admin: banco + localStorage; outro: apenas localStorage)
-  const handleSaveConfig = useCallback(async (cfg: SeniorityConfigMap, roleCfg: RoleConfigMap, admissionCfg: AdmissionConfigMap, avatarCfg: AvatarConfigMap) => {
+  const handleSaveConfig = useCallback(async (cfg: SeniorityConfigMap, roleCfg: RoleConfigMap, admissionCfg: AdmissionConfigMap, avatarCfg: AvatarConfigMap, liderancaCfg: LiderancaConfigMap) => {
+    setLiderancaConfig(liderancaCfg);
     setSeniorityConfig(cfg);
     saveLocalConfig(cfg);
     setRoleConfig(roleCfg);
@@ -759,6 +832,9 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
         }),
         fetch(`${API_URL}/api/settings/${AVATAR_SETTINGS_KEY}`, {
           method: 'PUT', headers, body: JSON.stringify({ value: avatarCfg }),
+        }),
+        fetch(`${API_URL}/api/settings/${LIDERANCA_SETTINGS_KEY}`, {
+          method: 'PUT', headers, body: JSON.stringify({ value: liderancaCfg }),
         }),
       ]);
       if (senRes.ok) {
@@ -815,15 +891,23 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
         admissionDate,
         yearsAtCompany: calcYearsAtCompany(admissionDate),
         avatarUrl,
+        po: liderancaConfig[name]?.po,
+        coordenador: liderancaConfig[name]?.coordenador,
       };
     });
-  }, [allMembers, seniorityConfig, roleConfig, activeConfig, admissionConfig, avatarConfig]);
+  }, [allMembers, seniorityConfig, roleConfig, activeConfig, admissionConfig, avatarConfig, liderancaConfig]);
+
+  // ── opções dos filtros P.O. / Coordenador: nomes preenchidos
+  const poOptions = useMemo(() => [...new Set(memberConfigs.map(m => m.po).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'pt-BR')), [memberConfigs]);
+  const coordOptions = useMemo(() => [...new Set(memberConfigs.map(m => m.coordenador).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'pt-BR')), [memberConfigs]);
 
   // ── membros filtrados por senioridade, cargo, status e anos de empresa
   const filteredMembers = useMemo(() => {
     let result = memberConfigs;
     if (selectedSeniority !== '__all__') result = result.filter(m => m.seniority === selectedSeniority);
     if (selectedRole !== '__all__') result = result.filter(m => m.role === selectedRole);
+    if (selectedPo !== '__all__') result = result.filter(m => (m.po || NAO_DEFINIDO) === selectedPo);
+    if (selectedCoord !== '__all__') result = result.filter(m => (m.coordenador || NAO_DEFINIDO) === selectedCoord);
     if (selectedYearsRange !== '__all__') {
       const range = YEARS_RANGES.find(r => r.label === selectedYearsRange);
       if (range) {
@@ -834,7 +918,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
       }
     }
     return result;
-  }, [memberConfigs, selectedSeniority, selectedRole, selectedYearsRange]);
+  }, [memberConfigs, selectedSeniority, selectedRole, selectedPo, selectedCoord, selectedYearsRange]);
 
   // ── apenas membros ativos (usados em gráficos e métricas agregadas)
   // sempre exclui inativos dos cálculos; o filtro "Somente Ativos" restringe
@@ -877,7 +961,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
       delivered: number;
       inProgress: number;
       bugs: number;
-      avgCycleTime: number | null;
+      ctP85: number | null;
+      cts: number[];
       storyPoints: number;
       items: WorkItem[];
       byMonth: Record<string, number>;
@@ -887,8 +972,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
     filteredMembers.forEach(({ name }) => {
       const mine = periodItems.filter(i => i.assignedTo === name);
       const completed = mine.filter(i => COMPLETED_STATES.includes(i.state));
-      const cts = completed.map(i => i.cycleTime).filter(v => v != null && v > 0) as number[];
-      const avgCT = cts.length ? cts.reduce((a, b) => a + b, 0) / cts.length : null;
+      const cts = completed.map(i => i.cycleTime).filter(v => v != null) as number[];
 
       const byMonth: Record<string, number> = {};
       months.forEach(m => { byMonth[format(m, 'MMM/yy', { locale: ptBR })] = 0; });
@@ -907,7 +991,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
         delivered: completed.length,
         inProgress: mine.filter(i => !COMPLETED_STATES.includes(i.state)).length,
         bugs: completed.filter(i => i.type === 'Bug').length,
-        avgCycleTime: avgCT,
+        ctP85: p85(cts),
+        cts,
         storyPoints: mine.reduce((s, i) => s + (i.storyPoints || 0), 0),
         items: mine,
         byMonth,
@@ -917,6 +1002,31 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
 
     return map;
   }, [filteredMembers, periodItems, months]);
+
+  const [exportingXlsx, setExportingXlsx] = useState(false);
+  const handleExportXlsx = async () => {
+    if (filteredMembers.length === 0) return;
+    setExportingXlsx(true);
+    try {
+      const columns: ExportColumn<MemberConfig>[] = [
+        { header: 'Nome', key: 'name', width: 26, value: m => m.name },
+        { header: 'Senioridade', key: 'seniority', width: 16, value: m => m.seniority },
+        { header: 'Cargo', key: 'role', width: 12, value: m => m.role },
+        { header: 'P.O. do time', key: 'po', width: 26, value: m => m.po ?? '' },
+        { header: 'Coordenador da torre', key: 'coordenador', width: 26, value: m => m.coordenador ?? '' },
+        { header: 'Ativo', key: 'active', width: 10, value: m => m.active ? 'Sim' : 'Não' },
+        { header: 'Tempo de DS (anos)', key: 'years', width: 16, value: m => m.yearsAtCompany ?? '' },
+        { header: 'Entregues', key: 'delivered', width: 12, value: m => personMetrics[m.name]?.delivered ?? 0 },
+        { header: 'Em Andamento', key: 'inProgress', width: 14, value: m => personMetrics[m.name]?.inProgress ?? 0 },
+        { header: 'Bugs', key: 'bugs', width: 10, value: m => personMetrics[m.name]?.bugs ?? 0 },
+        { header: 'Cycle Time P85 (dias)', key: 'ctP85', width: 20, value: m => personMetrics[m.name]?.ctP85 ?? '' },
+        { header: 'Story Points', key: 'sp', width: 14, value: m => personMetrics[m.name]?.storyPoints ?? 0 },
+      ];
+      await exportItemsXlsx(filteredMembers, columns, `TeamComparison_${format(new Date(), 'yyyy-MM-dd')}.xlsx`, 'Pessoas');
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
 
   // ── dados para gráfico de throughput
   const throughputChartData = useMemo(() =>
@@ -942,12 +1052,10 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
         fullName: m.name,
         seniority: m.seniority,
         color: SENIORITY_COLORS[m.seniority],
-        'Cycle Time Médio': personMetrics[m.name]?.avgCycleTime
-          ? Math.round((personMetrics[m.name].avgCycleTime as number) * 10) / 10
-          : null,
+        'Cycle Time P85': personMetrics[m.name]?.ctP85 ?? null,
       }))
-      .filter(d => d['Cycle Time Médio'] != null)
-      .sort((a, b) => (a['Cycle Time Médio'] as number) - (b['Cycle Time Médio'] as number)),
+      .filter(d => d['Cycle Time P85'] != null)
+      .sort((a, b) => (a['Cycle Time P85'] as number) - (b['Cycle Time P85'] as number)),
     [activeFilteredMembers, personMetrics]
   );
 
@@ -959,16 +1067,27 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
     [activeFilteredMembers, personMetrics]
   );
 
+  // Baldes com a granularidade escolhida pelo usuário, sobre a mesma janela que `months` já cobre —
+  // separado de `months`/`byMonth` porque esses são compartilhados com outras partes da tela (fixos em mensal).
+  const trendBuckets = useMemo(() => {
+    if (months.length === 0) return [];
+    return getPeriodBuckets(months[0], endOfMonth(months[months.length - 1]), trendGroupMode);
+  }, [months, trendGroupMode]);
+
   const lineChartData = useMemo(() =>
-    months.map(m => {
-      const key = format(m, 'MMM/yy', { locale: ptBR });
-      const row: Record<string, any> = { mes: key };
+    trendBuckets.map(({ label, start, end }) => {
+      const row: Record<string, any> = { mes: label };
       top8.forEach(mc => {
-        row[mc.name.split(' ')[0]] = personMetrics[mc.name]?.byMonth[key] ?? 0;
+        const count = personMetrics[mc.name]?.items.filter(it => {
+          if (!COMPLETED_STATES.includes(it.state)) return false;
+          const d = it.closedDate ? new Date(it.closedDate as string) : new Date(it.changedDate || it.createdDate || '');
+          return d >= start && d <= end;
+        }).length ?? 0;
+        row[mc.name.split(' ')[0]] = count;
       });
       return row;
     }),
-    [months, top8, personMetrics]
+    [trendBuckets, top8, personMetrics]
   );
 
   // ── dados radar (top 6 comparativos)
@@ -987,8 +1106,20 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
     Math.max(1, ...radarTop6.map(m => personMetrics[m.name]?.storyPoints ?? 0)),
     [radarTop6, personMetrics]
   );
-  const allCTs = useMemo(() => radarTop6.map(m => personMetrics[m.name]?.avgCycleTime ?? 0).filter(v => v > 0), [radarTop6, personMetrics]);
-  const maxCT = useMemo(() => Math.max(1, ...allCTs), [allCTs]);
+  const maxBugs = useMemo(() =>
+    Math.max(1, ...radarTop6.map(m => personMetrics[m.name]?.bugs ?? 0)),
+    [radarTop6, personMetrics]
+  );
+  const maxInProgress = useMemo(() =>
+    Math.max(1, ...radarTop6.map(m => personMetrics[m.name]?.inProgress ?? 0)),
+    [radarTop6, personMetrics]
+  );
+  // Velocidade = 1/(CT P85 + 1): o +1 evita divisão por zero quando o P85 é 0 (tudo no mesmo dia).
+  // Normalizada pela mais rápida do grupo: (menor CT + 1) / (CT + 1).
+  const minCT = useMemo(() => {
+    const cts = radarTop6.map(m => personMetrics[m.name]?.ctP85).filter((v): v is number => v != null);
+    return cts.length ? Math.min(...cts) : 0;
+  }, [radarTop6, personMetrics]);
 
   const radarData = useMemo(() => [
     { metric: 'Entregas' },
@@ -1003,12 +1134,12 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
       const firstName = m.name.split(' ')[0];
       if (row.metric === 'Entregas')           out[firstName] = Math.round(((met?.delivered ?? 0) / maxDelivered) * 100);
       if (row.metric === 'Story Points')       out[firstName] = Math.round(((met?.storyPoints ?? 0) / maxSP) * 100);
-      if (row.metric === 'Velocidade (↓CT)')  out[firstName] = met?.avgCycleTime ? Math.round((1 - (met.avgCycleTime / maxCT)) * 100) : 0;
-      if (row.metric === 'Bugs Resolvidos')    out[firstName] = Math.round(((met?.bugs ?? 0) / Math.max(1, maxDelivered)) * 100);
-      if (row.metric === 'Em Andamento')       out[firstName] = Math.round(((met?.inProgress ?? 0) / Math.max(1, maxDelivered)) * 100);
+      if (row.metric === 'Velocidade (↓CT)')  out[firstName] = met?.ctP85 != null ? Math.round(((minCT + 1) / (met.ctP85 + 1)) * 100) : 0;
+      if (row.metric === 'Bugs Resolvidos')    out[firstName] = Math.round(((met?.bugs ?? 0) / maxBugs) * 100);
+      if (row.metric === 'Em Andamento')       out[firstName] = Math.round(((met?.inProgress ?? 0) / maxInProgress) * 100);
     });
     return out;
-  }), [radarTop6, personMetrics, maxDelivered, maxSP, maxCT]);
+  }), [radarTop6, personMetrics, maxDelivered, maxSP, minCT, maxBugs, maxInProgress]);
 
   // ── médias por senioridade
   const seniorityStats = useMemo(() => {
@@ -1018,7 +1149,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
       const met = personMetrics[m.name];
       if (!met) return;
       groups[m.seniority].delivered.push(met.delivered);
-      if (met.avgCycleTime) groups[m.seniority].ct.push(met.avgCycleTime);
+      groups[m.seniority].ct.push(...met.cts);
       groups[m.seniority].sp.push(met.storyPoints);
     });
     return SENIORITY_OPTIONS.map(s => {
@@ -1030,7 +1161,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
         seniority: s,
         count,
         avgDelivered: Math.round(avg(g.delivered) * 10) / 10,
-        avgCT: g.ct.length ? Math.round(avg(g.ct) * 10) / 10 : null,
+        ctP85: p85(g.ct),
         totalSP: g.sp.reduce((a, b) => a + b, 0),
       };
     }).filter(Boolean);
@@ -1044,7 +1175,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
       const met = personMetrics[m.name];
       if (!met) return;
       groups[m.role].delivered.push(met.delivered);
-      if (met.avgCycleTime) groups[m.role].ct.push(met.avgCycleTime);
+      groups[m.role].ct.push(...met.cts);
       groups[m.role].sp.push(met.storyPoints);
     });
     return ROLE_OPTIONS.map(r => {
@@ -1056,7 +1187,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
         role: r,
         count,
         avgDelivered: Math.round(avg(g.delivered) * 10) / 10,
-        avgCT: g.ct.length ? Math.round(avg(g.ct) * 10) / 10 : null,
+        ctP85: p85(g.ct),
         totalSP: g.sp.reduce((a, b) => a + b, 0),
       };
     }).filter(Boolean);
@@ -1145,6 +1276,38 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
             <option value="__all__">Todos</option>
             {ROLE_OPTIONS.map(r => (
               <option key={r} value={r}>{r}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="tc-po" className="block text-ds-text text-xs mb-1">P.O.</label>
+          <select
+            id="tc-po"
+            value={selectedPo}
+            onChange={e => setSelectedPo(e.target.value)}
+            className="bg-ds-dark-blue border border-ds-border text-ds-light-text text-sm rounded-md p-2"
+          >
+            <option value="__all__">Todos</option>
+            <option value={NAO_DEFINIDO}>Não definido</option>
+            {poOptions.map(n => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="tc-coord" className="block text-ds-text text-xs mb-1">Coordenador</label>
+          <select
+            id="tc-coord"
+            value={selectedCoord}
+            onChange={e => setSelectedCoord(e.target.value)}
+            className="bg-ds-dark-blue border border-ds-border text-ds-light-text text-sm rounded-md p-2"
+          >
+            <option value="__all__">Todos</option>
+            <option value={NAO_DEFINIDO}>Não definido</option>
+            {coordOptions.map(n => (
+              <option key={n} value={n}>{n}</option>
             ))}
           </select>
         </div>
@@ -1252,12 +1415,23 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
           )}
         </div>
 
+        <button
+          onClick={handleExportXlsx}
+          disabled={exportingXlsx || filteredMembers.length === 0}
+          className="px-3 py-2 text-xs rounded-md font-medium bg-ds-green text-ds-dark-blue hover:bg-ds-green/80 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          title="Exporta as pessoas filtradas para .xlsx"
+        >
+          {exportingXlsx ? 'Exportando…' : `📥 .xlsx (${filteredMembers.length})`}
+        </button>
+
         {/* ── botão limpar filtros ── */}
         <button
           onClick={() => {
             setSelectedTeam('__all__');
             setSelectedSeniority('__all__');
             setSelectedRole('__all__');
+            setSelectedPo('__all__');
+            setSelectedCoord('__all__');
             setSelectedYearsRange('__all__');
             setShowOnlyActive(false);
             setHistoryMonths(6);
@@ -1310,8 +1484,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                         <p className="text-ds-text text-xs mt-2">{s.count} pessoa{s.count > 1 ? 's' : ''}</p>
                         <p className="text-white font-bold text-lg">{s.avgDelivered}</p>
                         <p className="text-ds-text text-xs">entregas (média)</p>
-                        {s.avgCT && (
-                          <p className="text-ds-text text-xs mt-1">CT médio: <span className="text-ds-green">{s.avgCT}d</span></p>
+                        {s.ctP85 != null && (
+                          <p className="text-ds-text text-xs mt-1" title="P85 de todos os itens concluídos pelas pessoas do grupo">CT P85: <span className="text-ds-green">{s.ctP85}d</span></p>
                         )}
                       </div>
                     ))}
@@ -1344,8 +1518,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                         <p className="text-ds-text text-xs mt-2">{r.count} pessoa{r.count > 1 ? 's' : ''}</p>
                         <p className="text-white font-bold text-lg">{r.avgDelivered}</p>
                         <p className="text-ds-text text-xs">entregas (média)</p>
-                        {r.avgCT && (
-                          <p className="text-ds-text text-xs mt-1">CT médio: <span className="text-ds-green">{r.avgCT}d</span></p>
+                        {r.ctP85 != null && (
+                          <p className="text-ds-text text-xs mt-1" title="P85 de todos os itens concluídos pelas pessoas do grupo">CT P85: <span className="text-ds-green">{r.ctP85}d</span></p>
                         )}
                       </div>
                     ))}
@@ -1407,8 +1581,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
           {/* ── cycle time individual ── */}
           {cycleTimeChartData.length > 0 && (
             <div className="bg-ds-navy p-4 rounded-xl border border-ds-border">
-              <ChartInfoLamp info="Cycle Time médio de cada pessoa. Quanto menor, mais rápida é a entrega. Senioridade mais alta tende a ter itens mais complexos, então compare com cautela." />
-              <h3 className="text-ds-light-text font-bold text-base mb-4">⏱️ Cycle Time Médio por Pessoa (dias)</h3>
+              <ChartInfoLamp info="Cycle Time P85 de cada pessoa: 85% dos itens que ela concluiu no período levaram até esse número de dias (nearest-rank, a regra do Painel). Cycle time = dias completos da 1ª entrada no Doing até a 1ª conclusão; item que nunca passou pelo Doing fica sem CT. Quanto menor, mais rápida a entrega. Senioridade mais alta tende a pegar itens mais complexos, então compare com cautela." />
+              <h3 className="text-ds-light-text font-bold text-base mb-4">⏱️ Cycle Time P85 por Pessoa (dias)</h3>
               <ResponsiveContainer width="100%" height={300}>
                 <BarChart data={cycleTimeChartData} layout="vertical" margin={{ left: 80, right: 32, top: 4, bottom: 4 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#303C55" horizontal={false} />
@@ -1420,7 +1594,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                     width={80}
                   />
                   <Tooltip content={<CustomTooltip />} />
-                  <Bar dataKey="Cycle Time Médio" radius={[0, 4, 4, 0]} style={{ cursor: 'pointer' }} onClick={d => {
+                  <Bar dataKey="Cycle Time P85" radius={[0, 4, 4, 0]} style={{ cursor: 'pointer' }} onClick={d => {
                     const met = personMetrics[d.fullName];
                     if (!met) return;
                     const completed = met.items.filter(i => COMPLETED_STATES.includes(i.state));
@@ -1429,7 +1603,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                     {cycleTimeChartData.map((d, i) => (
                       <Cell key={i} fill={d.color} />
                     ))}
-                    <LabelList dataKey="Cycle Time Médio" position="right" fill="#ccd6f6" fontSize={10} formatter={(v: number) => `${v}d`} />
+                    <LabelList dataKey="Cycle Time P85" position="right" fill="#ccd6f6" fontSize={10} formatter={(v: number) => `${v}d`} />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
@@ -1438,8 +1612,21 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
 
           {/* ── tendência histórica ── */}
           <div className="bg-ds-navy p-4 rounded-xl border border-ds-border">
-            <ChartInfoLamp info="Evolução dos itens entregues por pessoa ao longo dos meses. Clique nos nomes abaixo para mostrar/ocultar linhas." />
-            <h3 className="text-ds-light-text font-bold text-base mb-2">📈 Tendência de Entregas Mensais</h3>
+            <ChartInfoLamp info="Evolução dos itens entregues por pessoa ao longo do período. Clique nos nomes abaixo para mostrar/ocultar linhas." />
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+              <h3 className="text-ds-light-text font-bold text-base">📈 Tendência de Entregas</h3>
+              <div className="flex gap-1">
+                {PERIOD_GROUP_MODE_OPTIONS.map(opt => (
+                  <button
+                    key={opt.value}
+                    onClick={() => setTrendGroupMode(opt.value)}
+                    className={`px-3 py-1.5 text-xs rounded-md font-medium transition-colors ${trendGroupMode === opt.value ? 'bg-ds-green text-ds-dark-blue' : 'bg-ds-muted/20 text-ds-text hover:bg-ds-muted/40'}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <p className="text-ds-text text-xs mb-4">Mostrando top {top8.length} pessoas por total de entregas. Clique para filtrar.</p>
             <ResponsiveContainer width="100%" height={300}>
               <LineChart data={lineChartData} margin={{ left: 0, right: 16, top: 8, bottom: 4 }}>
@@ -1449,14 +1636,28 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                 <Tooltip content={<CustomTooltip />} />
                 {top8.map((mc, i) => {
                   const firstName = mc.name.split(' ')[0];
+                  const color = PERSON_PALETTE[i % PERSON_PALETTE.length];
                   return (
                     <Line
                       key={mc.name}
                       type="monotone"
                       dataKey={firstName}
-                      stroke={PERSON_PALETTE[i % PERSON_PALETTE.length]}
+                      stroke={color}
                       strokeWidth={isLineVisible(mc.name) ? 2 : 0}
-                      dot={{ r: 3 }}
+                      dot={{ r: 3, cursor: 'pointer', onClick: (e: any) => {
+                        const met = personMetrics[mc.name];
+                        if (!met) return;
+                        const mes = e?.payload?.mes;
+                        const bucket = trendBuckets.find(b => b.label === mes);
+                        const items = bucket
+                          ? met.items.filter(it => {
+                              if (!COMPLETED_STATES.includes(it.state)) return false;
+                              const d = it.closedDate ? new Date(it.closedDate as string) : new Date(it.changedDate || it.createdDate || '');
+                              return d >= bucket.start && d <= bucket.end;
+                            })
+                          : met.items;
+                        setModalData({ title: `Entregas — ${mc.name} (${mes || 'todo o período'})`, items, color });
+                      } }}
                       activeDot={{ r: 5 }}
                     />
                   );
@@ -1506,7 +1707,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
           {/* ── radar ── */}
           {radarTop6.length >= 2 && (
             <div className="bg-ds-navy p-4 rounded-xl border border-ds-border">
-              <ChartInfoLamp info="Comparativo multi-dimensional dos tops 6. Valores normalizados (0–100). 'Velocidade' = inverso do cycle time (quanto maior, mais rápido)." />
+              <ChartInfoLamp info="Comparativo multi-dimensional dos 6 que mais entregaram. Cada eixo vai de 0 a 100 e é normalizado pelo próprio máximo: 100 é quem tem o maior valor naquele eixo entre os 6. 'Velocidade' = inverso do Cycle Time P85 (100 é a pessoa mais rápida do grupo)." />
               <h3 className="text-ds-light-text font-bold text-base mb-4">🕸️ Radar Comparativo (Top 6)</h3>
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2">
@@ -1538,7 +1739,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                       <tr className="text-ds-text border-b border-ds-border">
                         <th className="text-left pb-2 font-medium">Pessoa</th>
                         <th className="text-right pb-2 font-medium">Entregues</th>
-                        <th className="text-right pb-2 font-medium">CT Médio</th>
+                        <th className="text-right pb-2 font-medium">CT P85</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1563,7 +1764,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                               </span>
                             </td>
                             <td className="text-right text-ds-green font-bold py-2">{met?.delivered ?? 0}</td>
-                            <td className="text-right text-ds-text py-2">{fmtCT(met?.avgCycleTime)}</td>
+                            <td className="text-right text-ds-text py-2">{fmtCT(met?.ctP85)}</td>
                           </tr>
                         );
                       })}
@@ -1617,6 +1818,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                               yearsAtCompany: mc.yearsAtCompany,
                               role: mc.role,
                               seniority: mc.seniority,
+                              po: mc.po,
+                              coordenador: mc.coordenador,
                             });
                           }}
                           className="shrink-0 hover:scale-110 transition-transform cursor-pointer"
@@ -1670,6 +1873,16 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                               🏢 {formatYearsAtCompany(mc.yearsAtCompany)}
                             </p>
                           )}
+                          {mc.po && (
+                            <p className="text-[10px] text-ds-text mt-0.5 truncate" title={`P.O. do time: ${mc.po}`}>
+                              🧭 P.O.: <span className="text-ds-light-text">{mc.po}</span>
+                            </p>
+                          )}
+                          {mc.coordenador && (
+                            <p className="text-[10px] text-ds-text mt-0.5 truncate" title={`Coordenador da torre: ${mc.coordenador}`}>
+                              🏛️ Coord.: <span className="text-ds-light-text">{mc.coordenador}</span>
+                            </p>
+                          )}
                         </div>
                         {isAdmin ? (
                           <button
@@ -1707,8 +1920,8 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
                           <p className="text-yellow-300 font-bold text-xl">{met?.inProgress ?? 0}</p>
                         </div>
                         <div className="bg-ds-dark-blue rounded-lg p-2 text-center col-span-2">
-                          <p className="text-ds-text mb-0.5">CT Médio</p>
-                          <p className="text-white font-bold text-base">{fmtCT(met?.avgCycleTime)}</p>
+                          <p className="text-ds-text mb-0.5">CT P85</p>
+                          <p className="text-white font-bold text-base">{fmtCT(met?.ctP85)}</p>
                         </div>
                       </div>
 
@@ -1770,6 +1983,7 @@ const TeamComparisonDashboard: React.FC<Props> = ({ data }) => {
           roleConfig={roleConfig}
           admissionConfig={admissionConfig}
           avatarConfig={avatarConfig}
+          liderancaConfig={liderancaConfig}
           onSave={handleSaveConfig}
           onClose={() => setShowConfig(false)}
           token={token}
